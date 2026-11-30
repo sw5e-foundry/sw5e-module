@@ -26,12 +26,14 @@ export class MigrationTools extends HandlebarsApplicationMixin(ApplicationV2) {
 	};
 
 	async _prepareContext() {
+		const busy = Boolean(getActiveMigrationRun());
 		return {
 			moduleVersion: getModule()?.version ?? "unknown",
 			worldVersion: getModuleSettingValue("moduleMigrationVersion", "") || "never",
 			requiredVersion: getModule()?.flags?.needsMigrationVersion ?? "unknown",
 			needsMigration: needsMigration(),
-			busy: Boolean(getActiveMigrationRun()),
+			busy,
+			migrateDisabled: busy,
 			lastState: getLastMigrationRun()?.summary?.completionState ?? "none",
 			report: this.report ?? "Select Analyze World to inspect legacy Item types in world packs."
 		};

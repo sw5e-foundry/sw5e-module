@@ -45,6 +45,7 @@ import {
 import { executeAutoThrustersRemediation, verifyLiveAutoThrustersPostcondition } from "./auto-thrusters-remediation.mjs";
 import { executeBwingResourceRemediation } from "./bwing-resource-remediation.mjs";
 import { waitForDnd5eMigrationCompletion } from "./dnd5e-migration-barrier.mjs";
+import { buildUnlinkedTokenDeltaWrite } from "./migration-actor-delta.mjs";
 import {
 	applyImagePathMigration,
 	ArtworkMigrationInvariantError,
@@ -707,23 +708,45 @@ function _migrateManeuverHealFormulas(itemData, updateData) {
 }
 
 /**
+ * Read-only form of the {@link needsMigration} decision. Never writes a setting or notifies.
+ * @returns {{ required: boolean, reason: string, module: object|null, tooOld: boolean }}
+ */
+function evaluateMigrationRequirement() {
+	if ( !game.user.isGM ) return { required: false, reason: "not-gm", module: null, tooOld: false };
+	const cv = getModuleSettingValue("moduleMigrationVersion", "");
+	const totalDocuments = game.actors.size + game.scenes.size + game.items.size;
+	const sw5eModule = getModule();
+	if ( !sw5eModule ) return { required: false, reason: "no-module", module: null, tooOld: false };
+	if ( !cv && totalDocuments === 0 ) {
+		return { required: false, reason: "empty-world", module: sw5eModule, tooOld: false };
+	}
+	if ( cv && !foundry.utils.isNewerVersion(sw5eModule.flags.needsMigrationVersion, cv) ) {
+		return { required: false, reason: "already-current", module: sw5eModule, tooOld: false };
+	}
+	return {
+		required: true,
+		reason: "migration-required",
+		module: sw5eModule,
+		tooOld: Boolean(cv && foundry.utils.isNewerVersion(sw5eModule.flags.compatibleMigrationVersion, cv))
+	};
+}
+
+/**
  * Checks if the world needs migrating.
  * @returns {boolean}      Wheter migration is needed or not.
  */
 export const needsMigration = function() {
 	// Determine whether a system migration is required and feasible
-	if (!game.user.isGM) return false;
-	const cv = getModuleSettingValue("moduleMigrationVersion", "");
-	const totalDocuments = game.actors.size + game.scenes.size + game.items.size;
-	const sw5eModule = getModule();
-	if ( !sw5eModule ) return false;
-	if (!cv && totalDocuments === 0) {
-		if (sw5eModule.version !== "#{VERSION}#") game.settings.set(SETTINGS_NAMESPACE, "moduleMigrationVersion", sw5eModule.version);
+	const requirement = evaluateMigrationRequirement();
+	if ( requirement.reason === "empty-world" ) {
+		if ( requirement.module.version !== "#{VERSION}#" ) {
+			game.settings.set(SETTINGS_NAMESPACE, "moduleMigrationVersion", requirement.module.version);
+		}
 		return false;
 	}
-	if (cv && !foundry.utils.isNewerVersion(sw5eModule.flags.needsMigrationVersion, cv)) return false;
+	if ( !requirement.required ) return false;
 
-	if (cv && foundry.utils.isNewerVersion(sw5eModule.flags.compatibleMigrationVersion, cv)) {
+	if ( requirement.tooOld ) {
 		ui.notifications.error("MIGRATION.sw5eVersionTooOldWarning", { localize: true, permanent: true });
 	}
 
@@ -1046,14 +1069,20 @@ async function _migrateWorldDocuments(migrationData, run=createMigrationRunState
 		}
 
 		for ( const token of s.tokens ) {
-			if ( token.actorLink || !token.actor ) continue;
+			if ( token.actorLink || !token.actor || !token.delta ) continue;
 			const flags = { persistSourceMigration: false };
 			const source = getExpandedMigrationSource(token.actor);
+			const baseDocument = token.baseActor ?? game.actors.get(token.actorId ?? token.actor?.id);
+			const baseKnown = Boolean(baseDocument);
+			const baseSource = baseKnown ? getExpandedMigrationSource(baseDocument) : {};
+			const deltaSource = typeof token.delta.toObject === "function"
+				? token.delta.toObject()
+				: foundry.utils.deepClone(token.delta);
 			run.identity = {
 				phase: run.phase,
 				sourceContext: SOURCE_CONTEXT.SCENE_ACTOR_DELTA_ITEM,
 				documentType: "ActorDelta",
-				documentId: token.delta?.id ?? token.id,
+				documentId: token.delta.id ?? token.id,
 				documentName: token.actor.name,
 				sceneId: s.id,
 				tokenId: token.id,
@@ -1066,35 +1095,30 @@ async function _migrateWorldDocuments(migrationData, run=createMigrationRunState
 					actorUuid: token.actor.uuid,
 					context: run.identity
 				});
-				if ( foundry.utils.isEmpty(updateData) ) return null;
-				let writePayload;
-				let preparedUpdate;
-				if ( flags.persistSourceMigration ) {
-					writePayload = prepareMigratedSource(source, updateData, flags);
-					preparedUpdate = writePayload;
-				} else {
-					writePayload = foundry.utils.deepClone(updateData);
-					["items", "effects"].forEach(col => {
-						for ( const [i, update] of (writePayload[col] ?? []).entries() ) {
-							const original = token.actor[col].get(update._id);
-							writePayload[col][i] = foundry.utils.mergeObject(original.toObject(), update, { inplace: false });
-						}
-					});
-					preparedUpdate = applyUpdateToClone(source, writePayload);
-				}
+				const migratedSynthetic = foundry.utils.isEmpty(updateData)
+					? source
+					: prepareMigratedSource(source, updateData, flags);
+				// The synthetic result is the intended merged actor. Persist only the
+				// delta. A recursive:false replacement of that merged actor becomes a
+				// ForcedReplacement proxy and throws while constructing the delta.
+				const split = buildUnlinkedTokenDeltaWrite({
+					deltaSource,
+					syntheticSource: source,
+					migratedSynthetic,
+					baseSource,
+					baseKnown
+				});
+				if ( !split ) return null;
 				return {
 					documentType: "ActorDelta",
-					documentId: token.delta?.id ?? token.id,
-					document: token.actor,
-					beforeSource: source,
-					preparedUpdate,
-					writePayload,
-					options: getDocumentUpdateOptions({
-						valid: true,
-						persistSourceMigration: flags.persistSourceMigration
-					}),
+					documentId: token.delta.id ?? token.id,
+					document: token.delta,
+					beforeSource: split.beforeSource,
+					preparedUpdate: split.preparedUpdate,
+					writePayload: split.writePayload,
+					options: { enforceTypes: false, diff: true, recursive: true, render: false },
 					caller: "migrateWorld:ActorDelta",
-					persistSourceMigration: flags.persistSourceMigration,
+					persistSourceMigration: false,
 					logName: token.actor.name,
 					sourceContext: SOURCE_CONTEXT.SCENE_ACTOR_DELTA_ITEM,
 					sceneId: s.id,
@@ -1419,6 +1443,7 @@ function convertSourceByType(documentName, source, migrationData, options={}) {
 }
 
 function getTokenActorDeltaSource(tokenData) {
+	if ( typeof tokenData?.delta?.toObject === "function" ) return tokenData.delta.toObject();
 	if ( tokenData?.delta && (typeof tokenData.delta === "object") ) return foundry.utils.deepClone(tokenData.delta);
 	if ( tokenData?.actorData && (typeof tokenData.actorData === "object") ) return foundry.utils.deepClone(tokenData.actorData);
 	return null;

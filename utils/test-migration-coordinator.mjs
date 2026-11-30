@@ -117,12 +117,25 @@ function createSceneDoc({ id, name, tokens=[] }) {
 }
 
 function createUnlinkedToken({ id, actor }) {
+	const delta = {
+		id: `delta-${id}`,
+		img: actor.img,
+		toObject() {
+			return { _id: this.id, img: this.img };
+		},
+		async update(payload) {
+			this.updated = true;
+			if ( payload?.img ) this.img = payload.img;
+			actor.updated = true;
+		}
+	};
 	return {
 		id,
 		actorLink: false,
 		actor,
 		actorId: actor.id,
-		delta: { id: `delta-${id}` }
+		baseActor: actor,
+		delta
 	};
 }
 

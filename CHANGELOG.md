@@ -100,6 +100,61 @@ The 2026-09-15 declarations above remain the historical unpublished target. They
 
 Validated on the local world `vanilla-v14` at Foundry **14.370** / dnd5e **6.1.1** on 2026-11-19. This addendum supersedes the verified-pin wording in the 2026-09-18 Foundry 14.368 / dnd5e 6.0.3 addendum and the “14.370 / 6.1.1 was not run” sentence in the port addendum above. Those earlier paragraphs stay as history. This addendum does not tag or publish 2.0.0.
 
+#### Addendum — 2026-11-24 — SW5e world migration deferred on dnd5e 6.1.1
+
+This addendum does not rewrite the sections above. It supersedes the “then **SW5e module migration**” step in every upgrade paragraph above for the current working tree, and the “Fixed” and “Existing-world Auto-Thrusters remediation” bullets insofar as they describe something that runs on upgrade. Those paragraphs stay as history. Compatibility pins and `TARGET_DND5E_VERSION` are unchanged.
+
+**What changed:** on Foundry **14.367 or later** with dnd5e **exactly 6.1.1**, the SW5e world migration does not run. dnd5e is pinned to exactly 6.1.1, so this covers every supported install of the current unpublished line.
+
+- GM startup checks the deferral before `needsMigration()`. Nothing is written and `moduleMigrationVersion` is not advanced, including the stamp an empty world would otherwise receive.
+- When a migration would otherwise have run, the GM gets a warning that it is **deferred**. It is never reported as completed. Empty worlds, worlds already at the required version, and non-GM users see nothing.
+- **Settings → SW5E Migration Tools → Repair and Force Migration** is disabled and explains why. It stops before the backup prompt. **Analyze World** still works; it only reads pack indexes.
+- `migrateWorld()` itself returns early with the same warning, so a console or macro call is deferred too.
+- dnd5e’s own system migration is not touched and still runs.
+
+**Why:** on dnd5e 6.1.1 the migration chooses a whole-document, non-recursive write for every actor, because saved documents are stamped `_stats.systemVersion` 6.1.1 and the normalizer compares against `TARGET_DND5E_VERSION` 6.0.0. On an unlinked token Foundry 14 turns that write into a `ForcedReplacement` of `system` and actor construction throws (`'ownKeys' on proxy: trap result did not include 'Symbol(DataFieldOperatorValue)'`). A world with one unlinked token therefore finishes “with errors”, never records its version, and repeats the whole-actor rewrite on every GM load. Deferral stops those writes. It does not fix the write path and adds no replacement migration.
+
+**What is deferred. None of this is applied to an existing world on this combination:**
+
+- **Auto-Thrusters remediation.** World starships keep a legacy `system.abilities.dex.save` / `((@str.mod)/2)` effect if they have one, and a redundant Actor-level copy is not removed.
+- **B-Wing Hull and Shield correction.** World B-Wings carrying the known bad values are not set to Hull **44/44** and Shields **75/75**.
+- **World-owned compendium migration.** World Item packs are not scanned or repaired for obsolete Item types, `pack.migrate()` is not called by SW5e, and no SW5e transform is applied to world-pack Actors, Items, Scenes, Journal Entries, or Roll Tables.
+- **dnd5e 6 rarity persistence.** `system.rarities` is not written for world items that still carry `system.rarity`. Runtime rarity lookups continue to read the leftover field.
+- **`_stats` normalization.** `_stats.systemId: "sw5e"` is left as is.
+- **Every older document step**, for data that has not already been through it: legacy Item and Actor type conversion (`power`, `species`, `archetype`, `modification`, legacy starship, deployment, size, and modification types), compendium link and image path remaps, weapon and equipment property keys, advancement link and Subclass normalization, blaster ammunition and uses, orphan currency folding and price denominations, obsolete Maneuver heal formulas, legacy superiority effect keys, stale powers-known and superiority-dice maxima, Starship Food current stock, starship prototype token size, and Macro and Roll Table references.
+
+**Older worlds are not fully upgraded by this build.** A world copied from SW5e 1.x loads with whatever dnd5e’s migration does and nothing from SW5e. Do not treat such a world as migrated. The copy-then-migrate instructions above cannot be completed on dnd5e 6.1.1 until the write path is reworked and the deferral is lifted.
+
+**Not affected:** content imported from the module’s own compendium packs, which the pack build already writes in current shape; and the one unrelated load-time update that sets `movementAction: "space"` on starship tokens that lack it.
+
+Offline regression: `utils/test-migration-deferral.mjs` covers the supported lower boundary (14.367), a later Foundry patch, an empty release-build world, a populated world, the startup path, the manual action, and unaffected dnd5e versions.
+
+#### Addendum — 2026-11-30 — prerelease still defers migration
+
+This addendum does not rewrite the 2026-11-24 deferral text above. That text remains the record of why deferral was added, including the sentence that deferral itself does not fix the write path. The shipping claim below is the current state of this unpublished tree.
+
+**Current shipping state:** the unlinked-token delta-write fix is present. An unlinked token is updated through its actor delta, not by writing the merged actor with `recursive: false`. In an isolated Foundry **14.370** / dnd5e **6.1.1** build, with the deferral removed only in that copy, a world created with the published SW5E **1.4.4** package passed both GM startup migration and the real Repair and Force Migration action. The package manifest version was **1.4.4** and the world’s actual starting `moduleMigrationVersion` was **1.4.4**. Token overrides and an NPC deletion tombstone survived, and the next GM load did not migrate again.
+
+**What this prerelease still does:** on Foundry **14.367 or later** with dnd5e **exactly 6.1.1**, automatic startup and **Repair and Force Migration** stay deferred. Nothing from SW5E is written and the migration stamp is not advanced. Use a fresh or disposable world for prerelease testing. Do not treat an existing world as upgraded.
+
+**Not claimed:** Foundry **14.371** support, a verified upgrade from published SW5E **1.4.3**, or a passed smoke test of a built prerelease package. None of those were run. The 14.370 result used an isolated copy with the guard removed, not the package this checkout would ship.
+
+**Already committed, not previously noted:** `079a3afad` keeps activity, ASI, and pack-effect behavior aligned with dnd5e 6.1.1. ASI options are forwarded, attack bonuses use the current shape, only the current maneuver sheet is registered, and DAE custom bonuses are stored as strings when packs are compiled. The Foundry **14.370** / dnd5e **6.1.1** pin alignment in `99e14b188` is already recorded in the 2026-11-19 addendum and is not repeated here.
+
+#### Addendum — 2026-11-30 — packaged 1.4.4 upgrade passed and the deferral is lifted
+
+This addendum does not rewrite the 2026-11-24 deferral text or the earlier 2026-11-30 note that the checkout still deferred. Those paragraphs stay as history. This addendum does not tag or publish a release.
+
+**Current upgrade path:** back up the world and test this prerelease on a copy first. The tested path is published SW5E **1.4.4** to this prerelease on Foundry **14.370** with dnd5e **exactly 6.1.1**. This is not Foundry **14.371** coverage and not a verified upgrade from published SW5E **1.4.3**.
+
+**Package that passed:** version `2.0.0-prerelease.1`. It was built outside this checkout by substituting the version, running `npm run build:db`, then running the release workflow `zip` command. ZIP SHA256 `DE3C1397099B745B7E12C211E923C298C870C1A2624662FB5B648618E1A75A8D`. The shared checkout still uses `#{VERSION}#`.
+
+Before the first GM login, both restores still had `moduleMigrationVersion` **1.4.4**, the X-Wing at hull 32/32, the Hidden Turret with Circuitry, the custom hull pin 31/32, the renamed Attack Run, the disabled ASI, the sibling name Sibling X-Wing, and the NPC Circuitry tombstone. Startup from the unmodified ZIP completed with 0 document failures, updated 5 documents, stamped `2.0.0-prerelease.1`, and the next GM load did not migrate. The manual test used a separate installation of that same ZIP and an untouched 1.4.4 restore. Only the ready-hook migration call was suppressed in that test installation. The ZIP and the startup installation were not patched. Immediately before Repair and Force Migration, the stamp was still **1.4.4**, SW5E had not changed the token deltas, and dnd5e had already reached 6.1.1. The button then completed with the same preservation result.
+
+**HP bonus check:** VehicleData on dnd5e 6.1.1 does not store `system.attributes.hp.bonuses.overall`. The effective HP bonus these ships apply is `tempmax`. On the disposable world whose custom-hull delta had gained empty `hp.bonuses` leaves, changing the base `tempmax` from 75 to 90 changed the token's effective bonus from 75 to 90 after reload. The explicit hull value stayed 31 and the max stayed 32. The new bonus did not appear in the stored delta. The delta writer was not changed, so the packaged failure/retry was not rerun.
+
+**What this tree now does:** startup and Repair and Force Migration run. The deferral warning, the explanation that disabled the button, and the tests that asserted migration was blocked are removed. Delta-write and failure/retry regressions remain. An empty world with no documents can receive a release stamp again. A `#{VERSION}#` build still does not stamp.
+
 ---
 
 ### [1.4.0] 2026-07-14
