@@ -15,7 +15,7 @@ Implementation of the **Star Wars 5e** ruleset as a module for **dnd5e**.
 | dnd5e | **exactly 6.1.1** (minimum, verified, and maximum) |
 | lib-wrapper | minimum and verified **1.13.5.1** |
 
-The **2.x** release line is Foundry **14**-oriented and does **not** claim Foundry **13** compatibility. **SW5e 1.4.3** is the last public **1.x** release and remains the Foundry 13 / dnd5e 5.2.5 line.
+The **2.x** release line is Foundry **14**-oriented and does **not** claim Foundry **13** compatibility. Published SW5E **1.4.4** is the current stable release for Foundry v13 / dnd5e 5.2.5.
 
 > [!IMPORTANT]
 > This repository contains the **source** for the SW5E module.
@@ -61,18 +61,22 @@ Open Foundry's **Install Module** window and paste this URL into the **Manifest 
 https://github.com/sw5e-foundry/sw5e-module/releases/latest/download/module.json
 ```
 
-That URL always points at the newest **published** GitHub release. Until **2.0.0** is shipped, `latest` may still resolve to a **1.x** Foundry 13 build.
+That URL points to the latest stable release, currently SW5E **1.4.4** for Foundry v13 / dnd5e 5.2.5. Publishing a 2.x prerelease does not by itself make this URL the prerelease install path.
 
-### Upgrade from SW5e 1.4.3 to 2.x (Foundry 14)
+### Upgrade from published SW5E 1.4.4 to 2.0.0-prerelease.1
 
-**Copy-then-migrate.** Never migrate a production world in place. Copy the 1.4.3 world (Foundry 13 / dnd5e 5.2.5) and upgrade the copy.
+The tested path is published SW5E **1.4.4** to **2.0.0-prerelease.1** on Foundry **14.370** with dnd5e exactly **6.1.1** and lib-wrapper **1.13.5.1**. This was not a verified direct upgrade from **1.4.3**, and it was not run on Foundry **14.371**.
 
-1. Back up every world. Copy the world you will upgrade; leave the production original closed and unmigrated.
-2. Install Foundry **14.370** (minimum **14.367**).
-3. Install **dnd5e exactly 6.1.1** and **lib-wrapper 1.13.5.1** (or newer meeting the declared minimum). If a dnd5e **6.0** or **6.1** pre-release was installed, uninstall it and reinstall a release build per dnd5e notes.
-4. Install SW5e **2.x** from the published release when available. Until **2.0.0** is shipped, `latest` may still resolve to a **1.x** Foundry 13 build.
-5. Run **dnd5e system migration first**, then **SW5e module migration**.
-6. Confirm character portraits, prototype tokens, scene tokens, and starship Hull/Shields after migration.
+Back up every world. Upgrade a copy. Leave the live campaign closed until that copy succeeds. The prerelease is not published. The stable manifest above installs the stable release, not this prerelease. The 2026-11-30 package note is in `CHANGELOG.md`.
+
+1. Back up the live world and keep that backup. Copy the published SW5E 1.4.4 world. Do the rest of these steps on the copy.
+2. Use Foundry **14.370**, dnd5e **exactly 6.1.1**, and lib-wrapper **1.13.5.1**.
+3. Install the unpublished **2.0.0-prerelease.1** package you were given. Confirm that module version in Foundry.
+4. Join the copy as GM. dnd5e migration can finish on its own. SW5E migration runs from the GM ready hook when required. Do not click Repair and Force Migration after that automatic run succeeds.
+5. If SW5E migration reports document errors or does not complete, stop testing that copy, preserve the backup and logs, and leave the live campaign closed. Repair and Force Migration is not a routine retry and is not a required step after a successful startup migration.
+6. On the copied world, confirm SW5E reports successful migration with no document errors. Check representative character sheets, portraits, prototype and scene tokens, and starship Hull/Shields, including any custom values on unlinked tokens. Reload as GM and confirm migration does not run again. Leave the live campaign closed until those checks pass.
+
+World migration does not repair Strike Fighter bonuses on ships already in the world. A fresh T-65 import from the module pack gets the corrected +1 once.
 
 ## Known limitations
 
