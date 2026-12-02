@@ -8,6 +8,7 @@ import {
 } from "./power-bonuses.mjs";
 import { addStarshipEquipmentRegenRateField } from "./starship-equipment-schema.mjs";
 import { addStarshipWeaponFacingFields } from "./starship-weapon-facing.mjs";
+import { normalizeLegacyAdvancementUuids } from "../dnd5e-source-normalization.mjs";
 
 const { BooleanField, NumberField, SchemaField, SetField, StringField } = foundry.data.fields;
 
@@ -189,6 +190,21 @@ function changeProficiency(result, type) {
 }
 
 export function patchDataModels() {
+	// Item documents validate Item Grant UUIDs while they initialize, before the
+	// ready-hook migration can see an invalid embedded item. Rewrite the legacy
+	// UUID in the source object first. This does not write the world.
+	libWrapper.register(
+		getModuleId(),
+		"dnd5e.documents.Item5e.prototype._initializeSource",
+		function (wrapped, data, options) {
+			if ( data && (typeof data === "object") && !(data instanceof foundry.abstract.DataModel) ) {
+				normalizeLegacyAdvancementUuids(data);
+			}
+			return wrapped(data, options);
+		},
+		"WRAPPER"
+	);
+
 	// Powercasting
 	libWrapper.register(getModuleId(), 'dnd5e.dataModels.item.ClassData.defineSchema', addProgression, 'WRAPPER');
 	libWrapper.register(getModuleId(), 'dnd5e.dataModels.item.SubclassData.defineSchema', addProgression, 'WRAPPER');

@@ -604,6 +604,104 @@ function normalizeScaleValue(scaleValue, scaleType) {
 }
 
 /**
+ * Packs folded into a parent compendium in SW5E 1.3.5. The folder name is not a
+ * compendium id anymore, so a UUID that still uses it cannot resolve.
+ */
+const LEGACY_COMPENDIUM_PACKS = {
+	classes: "character-classes",
+	classfeatures: "character-classes",
+	archetypefeatures: "character-classes",
+	archetypes: "character-classes",
+	invocations: "character-classes",
+	speciesfeatures: "species",
+	adventuringgear: "equipment",
+	ammo: "equipment",
+	armor: "equipment",
+	blasters: "equipment",
+	consumables: "equipment",
+	gamingsets: "equipment",
+	implements: "equipment",
+	explosives: "equipment",
+	lightweapons: "equipment",
+	kits: "equipment",
+	musicalinstruments: "equipment",
+	vibroweapons: "equipment",
+	modifications: "enhanceditems",
+	fightingmasteries: "customization-options",
+	fightingstyles: "customization-options",
+	lightsaberforms: "customization-options",
+	forcepowers: "powers-maneuvers",
+	maneuvers: "powers-maneuvers",
+	echpowers: "powers-maneuvers",
+	deploymentfeatures: "deployments",
+	ventures: "deployments",
+	hgttgspeciesfeatures: "hgttgspecies",
+	starshipactions: "starships",
+	starshiparmor: "starships",
+	starshipequipment: "starships",
+	starshipfeatures: "starships",
+	starshipmodifications: "starships",
+	starshipweapons: "starships"
+}
+
+const LEGACY_COMPENDIUM_UUID_RE = /^Compendium\.(sw5e-module|sw5e|sw5e-module-test)\.([^.]+)\.(?:([A-Za-z][A-Za-z0-9]*)\.)?([A-Za-z0-9]{16})$/
+
+/**
+ * Rewrite a consolidated-pack compendium UUID into `Compendium.<module>.<pack>.<Document>.<id>`.
+ * A UUID that already names its document type and current pack is returned unchanged.
+ * @param {string} uuid
+ * @param {{ moduleId?: string }} [options]
+ * @returns {string}
+ */
+export function normalizeLegacyCompendiumUuid(uuid, { moduleId="sw5e-module" }={}) {
+	if ( typeof uuid !== "string" ) return uuid
+	const match = uuid.match(LEGACY_COMPENDIUM_UUID_RE)
+	if ( !match ) return uuid
+	const pack = LEGACY_COMPENDIUM_PACKS[match[2]] ?? match[2]
+	const documentType = match[3] || "Item"
+	return `Compendium.${moduleId}.${pack}.${documentType}.${match[4]}`
+}
+
+function rewriteLegacyCompendiumUuids(value) {
+	if ( typeof value === "string" ) {
+		const next = normalizeLegacyCompendiumUuid(value)
+		return { value: next, changed: next !== value }
+	}
+	if ( Array.isArray(value) ) {
+		let changed = false
+		const next = value.map(entry => {
+			const result = rewriteLegacyCompendiumUuids(entry)
+			changed = changed || result.changed
+			return result.value
+		})
+		return { value: changed ? next : value, changed }
+	}
+	if ( isObjectLike(value) ) {
+		let changed = false
+		for ( const [key, entry] of Object.entries(value) ) {
+			const result = rewriteLegacyCompendiumUuids(entry)
+			if ( !result.changed ) continue
+			value[key] = result.value
+			changed = true
+		}
+		return { value, changed }
+	}
+	return { value, changed: false }
+}
+
+/**
+ * Repair Item Grant UUIDs that omit the document type or still name a pack
+ * that was folded into a parent compendium. Entries are rewritten in place.
+ * @param {object} item  Plain Item source object
+ * @returns {boolean} Whether any UUID changed
+ */
+export function normalizeLegacyAdvancementUuids(item) {
+	const advancement = item?.system?.advancement
+	if ( !advancement || (typeof advancement !== "object") ) return false
+	return rewriteLegacyCompendiumUuids(advancement).changed
+}
+
+/**
  * Normalize Item `system.advancement` to DND5e v5.3.3 object-native storage.
  *
  * Q-02 / D53-ADV-001: Do not force objects back into arrays. Accept legacy arrays
@@ -682,6 +780,8 @@ export function normalizeLegacyItemAdvancement(item) {
 			changed = normalizeScaleValue(value, adv.configuration.type) || changed
 		}
 	}
+
+	changed = normalizeLegacyAdvancementUuids(item) || changed
 
 	return changed
 }

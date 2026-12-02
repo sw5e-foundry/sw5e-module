@@ -1,5 +1,37 @@
 ## Changelog
 
+### [2.0.3 Alpha] — upcoming
+
+Not tagged. Not published. Normal SW5E world migration stays enabled, as it already is in 2.0.2. That is not a new 2.0.3 change.
+
+#### Fixed
+
+- Class, species, and subclass items whose Item Grant links still use a pre-1.3.5 compendium id load again. Initialization rewrites each link to `Compendium.<module>.<current pack>.Item.<id>` before dnd5e validates the item, including when world migration does not run. The grant entries stay in place. This passed on the checkout.
+
+#### Validation
+
+This is not a passed test of a final 2.0.3 ZIP. Direct 1.4.3 migration remains a release requirement and is not yet verified. Foundry **14.371** was not verified.
+
+### [2.0.2] 2026-11-30
+
+Published prerelease: https://github.com/sw5e-foundry/sw5e-module/releases/tag/2.0.2. Foundry **14.370**, dnd5e **6.1.1**. Tag `2.0.2` is `1dfef3612`. The range `2.0.1...2.0.2` is what shipped.
+
+#### Shipped
+
+- Starship movement adapted for dnd5e 6.0 ([#76](https://github.com/sw5e-foundry/sw5e-module/pull/76)).
+- Foundry 14.368 / dnd5e 6.0.3 product line, including 1.4.3 copy-then-migrate notes and pack `system.rarities` ([#77](https://github.com/sw5e-foundry/sw5e-module/pull/77)).
+- Recent v.next behavior ported onto this line ([#80](https://github.com/sw5e-foundry/sw5e-module/pull/80)): compendium size identifiers use the Huge/Gargantuan hull and shield tier; hull and shield dice updates are combined; equipment regeneration fields stay on equipment and an explicit `0` disables regeneration; each Commando source actor has one Dexterity IWS weapon; Drake role movement is published and Fire-Linked text no longer says “slave circuit”; world Item packs are scanned before Foundry migration; starship weapons store facing and turret status; weapon damage applies Wisdom before the routing check; empty Force/Tech meters stay hidden in Play at caster level zero; the Pilot compendium item no longer carries level advancements.
+- Compatibility audit for Foundry 14 / dnd5e 6.1.1 ([#81](https://github.com/sw5e-foundry/sw5e-module/pull/81)).
+- Activity, ASI, and pack-effect behavior aligned with dnd5e 6.1.1 (`079a3afad`): ASI options are forwarded, attack bonuses use the current shape, only the current maneuver sheet is registered, and DAE custom bonuses are stored as strings when packs are compiled.
+- Unlinked-token migrations persist as actor deltas (`b7813f0eb`). The ready hook calls `migrateWorld()` when `needsMigration()` is true. This tag ships with normal SW5E world migration enabled.
+- The README documents the tested upgrade from published SW5E 1.4.4 (`1dfef3612`).
+
+The published GitHub notes name only pull requests #76, #77, #80, and #81. The three bullets above that cite commits are in the tag and belong to 2.0.2.
+
+#### Validation
+
+The 1.4.4 upgrade passed on Foundry **14.370** and dnd5e **exactly 6.1.1** with package `2.0.0-prerelease.1`. That package has the same migration behavior now in this tag. The published 2.0.2 ZIP was not the artifact that passed. This is not Foundry **14.371** coverage and not a verified direct upgrade from published SW5E **1.4.3**.
+
 ### [2.0.0] — pending publication
 
 **Status:** Local release candidate prepared on branch `v.next-2.X.X`. **Not tagged. Not published. Not installable from GitHub Releases until a separate ship authorization.**

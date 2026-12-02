@@ -4,7 +4,12 @@
  * Pure-function coverage only; does not prove Foundry runtime advancement UI.
  */
 import assert from "node:assert/strict";
-import { normalizeLegacyItemAdvancement, TARGET_DND5E_VERSION } from "../scripts/dnd5e-source-normalization.mjs";
+import {
+	normalizeLegacyAdvancementUuids,
+	normalizeLegacyCompendiumUuid,
+	normalizeLegacyItemAdvancement,
+	TARGET_DND5E_VERSION
+} from "../scripts/dnd5e-source-normalization.mjs";
 
 const previousFoundry = globalThis.foundry;
 let randomSeq = 0;
@@ -172,6 +177,73 @@ try {
 		};
 		assert.equal(normalizeLegacyItemAdvancement(item), true);
 		assert.deepEqual(Object.keys(item.system.advancement), ["OnlyObj000000001"]);
+	});
+
+	check("legacy Item Grant UUID gains the Item type and the consolidated pack", () => {
+		const species = "Compendium.sw5e-module.speciesfeatures.jtwtlx0zZnGV2e3A";
+		const features = "Compendium.sw5e.classfeatures.xLRbVvyf6SZqI0IR";
+		const archetype = "Compendium.sw5e-module.archetypefeatures.Item.yJKHMkNw3sW7mmVV";
+		const current = "Compendium.sw5e-module.species.Item.jtwtlx0zZnGV2e3A";
+		assert.equal(normalizeLegacyCompendiumUuid(species), "Compendium.sw5e-module.species.Item.jtwtlx0zZnGV2e3A");
+		assert.equal(normalizeLegacyCompendiumUuid(features), "Compendium.sw5e-module.character-classes.Item.xLRbVvyf6SZqI0IR");
+		assert.equal(normalizeLegacyCompendiumUuid(archetype), "Compendium.sw5e-module.character-classes.Item.yJKHMkNw3sW7mmVV");
+		assert.equal(normalizeLegacyCompendiumUuid(current), current);
+		assert.equal(normalizeLegacyCompendiumUuid("languages:standard:basic"), "languages:standard:basic");
+	});
+
+	check("Item Grant entries stay present while their UUIDs are repaired", () => {
+		const item = {
+			system: {
+				advancement: {
+					grant000000000001: {
+						_id: "grant000000000001",
+						type: "ItemGrant",
+						configuration: {
+							items: [
+								{ uuid: "Compendium.sw5e-module.speciesfeatures.jtwtlx0zZnGV2e3A", optional: false },
+								{ uuid: "Compendium.sw5e-module.classfeatures.xLRbVvyf6SZqI0IR", optional: false }
+							]
+						},
+						value: {
+							added: {
+								kept000000000001: "Compendium.sw5e-module.speciesfeatures.Item.jtwtlx0zZnGV2e3A"
+							}
+						}
+					}
+				}
+			}
+		};
+		assert.equal(normalizeLegacyAdvancementUuids(item), true);
+		const grant = item.system.advancement.grant000000000001;
+		assert.equal(grant.configuration.items.length, 2);
+		assert.equal(grant.configuration.items[0].uuid, "Compendium.sw5e-module.species.Item.jtwtlx0zZnGV2e3A");
+		assert.equal(grant.configuration.items[0].optional, false);
+		assert.equal(grant.configuration.items[1].uuid, "Compendium.sw5e-module.character-classes.Item.xLRbVvyf6SZqI0IR");
+		assert.equal(grant.value.added.kept000000000001, "Compendium.sw5e-module.species.Item.jtwtlx0zZnGV2e3A");
+		assert.equal(normalizeLegacyAdvancementUuids(item), false);
+	});
+
+	check("advancement normalization rewrites legacy grant UUIDs without dropping the entry", () => {
+		const item = {
+			system: {
+				advancement: {
+					sub0000000000001: {
+						_id: "sub0000000000001",
+						type: "ItemGrant",
+						configuration: {
+							items: [{ uuid: "Compendium.sw5e-module.archetypefeatures.yJKHMkNw3sW7mmVV", optional: false }]
+						},
+						value: {}
+					}
+				}
+			}
+		};
+		assert.equal(normalizeLegacyItemAdvancement(item), true);
+		assert.equal(
+			item.system.advancement.sub0000000000001.configuration.items[0].uuid,
+			"Compendium.sw5e-module.character-classes.Item.yJKHMkNw3sW7mmVV"
+		);
+		assert.equal(normalizeLegacyItemAdvancement(item), false);
 	});
 
 	check("absent advancement field is a no-op", () => {
