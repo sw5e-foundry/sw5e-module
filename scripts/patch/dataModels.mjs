@@ -8,7 +8,7 @@ import {
 } from "./power-bonuses.mjs";
 import { addStarshipEquipmentRegenRateField } from "./starship-equipment-schema.mjs";
 import { addStarshipWeaponFacingFields } from "./starship-weapon-facing.mjs";
-import { normalizeLegacyAdvancementUuids } from "../dnd5e-source-normalization.mjs";
+import { normalizeLegacyAdvancementUuids, resolveActorSizeKey } from "../dnd5e-source-normalization.mjs";
 
 const { BooleanField, NumberField, SchemaField, SetField, StringField } = foundry.data.fields;
 
@@ -201,6 +201,21 @@ export function patchDataModels() {
 				normalizeLegacyAdvancementUuids(data);
 			}
 			return wrapped(data, options);
+		},
+		"WRAPPER"
+	);
+
+	// Swarm actors stored with a full size name (`medium`) crash the NPC header.
+	// dnd5e looks up `actorSizes[swarm].label` and the config key is `med`.
+	libWrapper.register(
+		getModuleId(),
+		"dnd5e.documents.Actor5e.formatCreatureType",
+		function (wrapped, typeData) {
+			if ( typeData && (typeof typeData === "object") && (typeof typeData.swarm === "string") ) {
+				const size = resolveActorSizeKey(typeData.swarm, CONFIG.DND5E?.actorSizes);
+				if ( size !== typeData.swarm ) typeData = { ...typeData, swarm: size };
+			}
+			return wrapped(typeData);
 		},
 		"WRAPPER"
 	);

@@ -690,6 +690,21 @@ function rewriteLegacyCompendiumUuids(value) {
 }
 
 /**
+ * Map a creature swarm size onto a `CONFIG.DND5E.actorSizes` key.
+ * Pack data sometimes stores dnd5e's `fullKey` (`medium`) instead of the key (`med`).
+ * `Actor5e.formatCreatureType` reads `actorSizes[swarm].label` and throws when that key is missing.
+ * @param {string} size
+ * @param {object} [actorSizes]
+ * @returns {string}
+ */
+export function resolveActorSizeKey(size, actorSizes = {}) {
+	if ( typeof size !== "string" || !size ) return size
+	if ( actorSizes[size] ) return size
+	const match = Object.entries(actorSizes).find(([, config]) => config?.fullKey === size)
+	return match?.[0] ?? size
+}
+
+/**
  * Repair Item Grant UUIDs that omit the document type or still name a pack
  * that was folded into a parent compendium. Entries are rewritten in place.
  * @param {object} item  Plain Item source object

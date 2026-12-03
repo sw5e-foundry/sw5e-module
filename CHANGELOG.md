@@ -1,8 +1,17 @@
 ## Changelog
 
-### [2.0.3 Alpha] — upcoming
+### [2.0.4 Alpha] — unreleased
 
-Not tagged. Not published. Normal SW5E world migration stays enabled, as it already is in 2.0.2. That is not a new 2.0.3 change.
+Not tagged. Not published.
+
+#### Fixed
+
+- Damage-type checklists, damage rolls, and resistance, immunity, and vulnerability labels show Sonic. dnd5e 6.1.1 localizes that row from `DND5E.DAMAGE.Type.Thunder`. The stored damage identifier remains `thunder`, and the older `DND5E.DamageThunder` translation remains Sonic.
+- NPC sheets open when a swarm's size is stored as a full size name such as `medium`. That value is read as the dnd5e size key `med` before the creature-type label is built.
+
+### [2.0.3 Alpha] 2026-12-02
+
+Published prerelease: https://github.com/sw5e-foundry/sw5e-module/releases/tag/2.0.3. Tag `2.0.3` is `1ed05f1c1`. Normal SW5E world migration stays enabled, as it already is in 2.0.2. That is not a new 2.0.3 change.
 
 #### Fixed
 
