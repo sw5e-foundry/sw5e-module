@@ -1025,8 +1025,8 @@ function resolveDeployWriteSet(starship, crewActor, role) {
 	const priorAssignment = getCrewDeploymentFlag(crewActor);
 	if ( priorAssignment?.starshipUuid && (priorAssignment.starshipUuid !== starship.uuid) ) {
 		const previousStarship = resolveActorDocument(priorAssignment.starshipUuid);
-		if ( !previousStarship ) return { ok: false, actors: [] };
-		add(previousStarship);
+		// A deleted ship leaves a stale uuid. Do not hide the actor from deployment.
+		if ( previousStarship ) add(previousStarship);
 	}
 
 	if ( role === "pilot" ) {
@@ -1565,9 +1565,10 @@ export async function deployStarshipCrew(starshipSubject, crewSubject, role, opt
 	const priorAssignment = getCrewDeploymentFlag(crewActor);
 	if ( priorAssignment?.starshipUuid && (priorAssignment.starshipUuid !== starship.uuid) ) {
 		const previousStarship = resolveActorDocument(priorAssignment.starshipUuid);
-		if ( !previousStarship ) return false;
-		const transferred = await undeployStarshipCrew(previousStarship, crewActor);
-		if ( transferred !== true ) return false;
+		if ( previousStarship ) {
+			const transferred = await undeployStarshipCrew(previousStarship, crewActor);
+			if ( transferred !== true ) return false;
+		}
 	}
 
 	const deployment = cloneStarshipDeployment(starship);

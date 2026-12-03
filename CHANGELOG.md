@@ -8,6 +8,7 @@ Not tagged. Not published.
 
 - Damage-type checklists, damage rolls, and resistance, immunity, and vulnerability labels show Sonic. dnd5e 6.1.1 localizes that row from `DND5E.DAMAGE.Type.Thunder`. The stored damage identifier remains `thunder`, and the older `DND5E.DamageThunder` translation remains Sonic.
 - NPC sheets open when a swarm's size is stored as a full size name such as `medium`. That value is read as the dnd5e size key `med` before the creature-type label is built.
+- Fixed characters and NPCs becoming unavailable for starship deployment when their previous crew assignment referenced a deleted ship.
 
 The dedicated starship sheet is not the default and is not ready for general player use. Existing actors keep their current sheet. Weapons created from its Weapons section use `primary (starship)`. Player and limited permission checks remain blocked until a suitable account can log in without a permission change.
 
