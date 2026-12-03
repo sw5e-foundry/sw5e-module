@@ -160,6 +160,25 @@ export function filterStarshipCargoContext(context, hiddenIds) {
 	return context;
 }
 
+/** Column ids present on dnd5e 6.1.1 InventoryElement.COLUMNS. */
+export const PLAIN_VEHICLE_FEATURE_COLUMNS = ["uses", "recovery", "controls"];
+
+/**
+ * Features section for a vehicle that is not an SW5e starship.
+ * `prepareSections` maps `columns` itself, so the ids stay strings.
+ * @param {object[]} [items]
+ * @returns {{ id: string, label: string, items: object[], order: number, columns: string[] }}
+ */
+export function buildPlainVehicleFeatureSection(items = []) {
+	return {
+		id: "features",
+		label: "DND5E.Features",
+		items: Array.isArray(items) ? items : [],
+		order: 100,
+		columns: [...PLAIN_VEHICLE_FEATURE_COLUMNS]
+	};
+}
+
 export const STARSHIP_CARGO_INVENTORY_COLUMNS = ["price", "weight", "quantity", "charges", "controls"];
 /** @deprecated Prefer getStarshipFeaturesFeatColumns() — kept for offline tests expecting the export. */
 export const STARSHIP_FEATURES_FEAT_COLUMNS = [{ id: "uses", order: 200 }, "recovery", "controls"];
@@ -403,7 +422,7 @@ export function scheduleStarshipModificationsSectionHeader(root, actor) {
  * @param {HTMLElement} root
  * @param {object} app
  */
-export function ensureStarshipModificationsSectionHeaderSync(root, app) {
+export function ensureStarshipModificationsSectionHeaderSync(root, app, signal) {
 	if ( !(root instanceof HTMLElement) ) return;
 
 	const inventoryRoot = getStarshipInventorySearchRoot(root) ?? root;
@@ -434,6 +453,17 @@ export function ensureStarshipModificationsSectionHeaderSync(root, app) {
 	root._sw5eModHeaderObserver = observer;
 	root._sw5eModHeaderObservedRoot = inventoryRoot;
 	root.dataset.sw5eModHeaderSync = "1";
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			observer.disconnect();
+			clearTimeout(timer);
+			if ( root._sw5eModHeaderObserver === observer ) {
+				root._sw5eModHeaderObserver = null;
+				root._sw5eModHeaderObservedRoot = null;
+				delete root.dataset.sw5eModHeaderSync;
+			}
+		}, { once: true });
+	}
 
 	scheduleStarshipModificationsSectionHeader(root, app?.actor);
 }
@@ -461,19 +491,16 @@ export function buildStarshipGroupedSections(sheet, context, sectionDefs, {
 		const sourceItems = def.key === "systems"
 			? [...groups.size.items, ...groups.features.items]
 			: (groups[def.key]?.items ?? []);
-		if ( !sourceItems.length ) continue;
-
 		const sectionEntry = {
 			id: def.id,
 			label: localizeOrFallback(def.labelKey, def.fallback),
 			order: def.order,
 			columns: def.columns === "feat" ? featColumns : inventoryColumns,
 			groups: isInventoryTab ? { sw5eInventory: def.key } : { sw5eFeatures: def.key },
-			items: sourceItems.sort((left, right) => left.name.localeCompare(right.name))
+			items: sourceItems.sort((left, right) => left.name.localeCompare(right.name)),
+			dataset: { sw5eSection: def.key }
 		};
-		if ( def.id === STARSHIP_MODIFICATIONS_SECTION_ID ) {
-			sectionEntry.dataset = { sw5eSectionId: def.id };
-		}
+		if ( def.id === STARSHIP_MODIFICATIONS_SECTION_ID ) sectionEntry.dataset.sw5eSectionId = def.id;
 		rawSections.push(sectionEntry);
 	}
 
@@ -490,6 +517,63 @@ export function buildStarshipGroupedSections(sheet, context, sectionDefs, {
 	restoreStockInventorySectionLabels(remaining, sectionIdSet);
 	context.sections = includeStockRemainder ? [...prepared, ...remaining] : prepared;
 	return prepared.length > 0 || (includeStockRemainder && remaining.length > 0);
+}
+
+const STARSHIP_SECTION_CREATE = {
+	weapons: {
+		type: "weapon",
+		name: "New Weapon",
+		system: { type: { value: "primary (starship)" } }
+	},
+	equipment: { type: "equipment", name: "New Equipment" },
+	modifications: {
+		type: "loot",
+		name: "New Modification",
+		flags: { sw5e: { starshipCharacter: { role: "modification" } } }
+	},
+	actions: {
+		type: "feat",
+		name: "New Starship Action",
+		system: { type: { value: "starshipAction" } }
+	},
+	systems: {
+		type: "feat",
+		name: "New Starship System",
+		system: { type: { value: "starship" } }
+	}
+};
+
+/**
+ * Create data for one starship section. Uses fields categorizeStarshipItems already reads.
+ * @param {string} sectionKey
+ * @returns {object|null}
+ */
+export function buildStarshipSectionCreateData(sectionKey) {
+	const data = STARSHIP_SECTION_CREATE[sectionKey];
+	return data ? foundry.utils.deepClone(data) : null;
+}
+
+/**
+ * Add one create button to each starship section header. Safe to call on every render.
+ * @param {HTMLElement} root
+ */
+export function ensureStarshipSectionCreateControls(root) {
+	if ( !(root instanceof HTMLElement) ) return;
+	for ( const section of root.querySelectorAll("[data-sw5e-section]") ) {
+		if ( section.querySelector("[data-action='createStarshipSectionItem']") ) continue;
+		const header = section.querySelector(":scope > .items-header, :scope > .header");
+		if ( !(header instanceof HTMLElement) ) continue;
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "item-control unbutton";
+		button.dataset.action = "createStarshipSectionItem";
+		button.dataset.sw5eSection = section.dataset.sw5eSection;
+		const icon = document.createElement("i");
+		icon.className = "fas fa-plus";
+		icon.setAttribute("inert", "");
+		button.append(icon);
+		header.append(button);
+	}
 }
 
 export function injectStarshipInventorySections(sheet, context) {
@@ -532,6 +616,26 @@ function appendStarshipWeaponInventorySubtitle(item, ctx) {
 	ctx.subtitle = ctx.subtitle ? `${ctx.subtitle} • ${addition}` : addition;
 }
 
+/**
+ * Group a prepared starship row. Physical rows also append facing and turret text.
+ * Non-starship actors are left unchanged.
+ * @param {Actor|object|null} actor
+ * @param {Item|object|null} item
+ * @param {object|null} ctx
+ * @param {"physical"|"feature"} kind
+ * @returns {object|null}
+ */
+export function applyStarshipSheetItemContext(actor, item, ctx, kind) {
+	if ( !isSw5eStarshipActor(actor) || !item || !ctx ) return ctx;
+	if ( kind === "physical" ) appendStarshipWeaponInventorySubtitle(item, ctx);
+	const group = resolveStarshipItemGroup(item);
+	if ( !group ) return ctx;
+	if ( group === "weapons" || group === "equipment" || group === "modifications" ) ctx.groups = { sw5eInventory: group };
+	else ctx.groups = { sw5eFeatures: group };
+	if ( kind === "feature" ) applyStarshipFeatureRecoveryRowContext(item, ctx);
+	return ctx;
+}
+
 export function registerStarshipCargoInventoryWrappers() {
 	if ( vehicleSheetStarshipCargoInventoryWrapped ) return;
 	vehicleSheetStarshipCargoInventoryWrapped = true;
@@ -539,12 +643,7 @@ export function registerStarshipCargoInventoryWrappers() {
 	const moduleId = getModuleId();
 	const physicalWrapper = async function(wrapped, item, ctx) {
 		await wrapped.call(this, item, ctx);
-		if ( !isSw5eStarshipActor(this.actor) ) return;
-		appendStarshipWeaponInventorySubtitle(item, ctx);
-		const group = resolveStarshipItemGroup(item);
-		if ( !group ) return;
-		if ( group === "weapons" || group === "equipment" || group === "modifications" ) ctx.groups = { sw5eInventory: group };
-		else ctx.groups = { sw5eFeatures: group };
+		applyStarshipSheetItemContext(this.actor, item, ctx, "physical");
 	};
 
 	try {
@@ -556,12 +655,7 @@ export function registerStarshipCargoInventoryWrappers() {
 	try {
 		libWrapper.register(moduleId, "dnd5e.applications.actor.VehicleActorSheet.prototype._prepareItemFeature", async function(wrapped, item, ctx) {
 			await wrapped.call(this, item, ctx);
-			if ( !isSw5eStarshipActor(this.actor) ) return;
-			const group = resolveStarshipItemGroup(item);
-			if ( !group ) return;
-			if ( group === "weapons" || group === "equipment" || group === "modifications" ) ctx.groups = { sw5eInventory: group };
-			else ctx.groups = { sw5eFeatures: group };
-			applyStarshipFeatureRecoveryRowContext(item, ctx);
+			applyStarshipSheetItemContext(this.actor, item, ctx, "feature");
 		}, "WRAPPER");
 	} catch ( err ) {
 		console.warn("SW5E MODULE | Could not wrap VehicleActorSheet _prepareItemFeature for starship cargo grouping.", err);
@@ -578,20 +672,32 @@ export function registerStarshipCargoItemCategoryHook() {
 	});
 }
 
-export function ensureStarshipCargoInventoryInteractions(root, app) {
+export function ensureStarshipCargoInventoryInteractions(root, app, signal) {
 	if ( !(root instanceof HTMLElement) || root.dataset.sw5eCargoInventoryBound === "1" ) return;
 	root.dataset.sw5eCargoInventoryBound = "1";
-	ensureStarshipManagedInventoryInteractions(root, app, getStarshipInventoryManagedItemIds(app.actor));
-	ensureStarshipModificationsSectionHeaderSync(root, app);
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( root.dataset.sw5eCargoInventoryBound === "1" ) delete root.dataset.sw5eCargoInventoryBound;
+		}, { once: true });
+	}
+	ensureStarshipManagedInventoryInteractions(root, app, getStarshipInventoryManagedItemIds(app.actor), signal);
+	ensureStarshipModificationsSectionHeaderSync(root, app, signal);
 }
 
-export function ensureStarshipFeaturesInventoryInteractions(root, app) {
+export function ensureStarshipFeaturesInventoryInteractions(root, app, signal) {
 	if ( !(root instanceof HTMLElement) || root.dataset.sw5eFeaturesInventoryBound === "1" ) return;
 	root.dataset.sw5eFeaturesInventoryBound = "1";
-	ensureStarshipManagedInventoryInteractions(root, app, getStarshipFeaturesManagedItemIds(app.actor));
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( root.dataset.sw5eFeaturesInventoryBound === "1" ) delete root.dataset.sw5eFeaturesInventoryBound;
+		}, { once: true });
+	}
+	ensureStarshipManagedInventoryInteractions(root, app, getStarshipFeaturesManagedItemIds(app.actor), signal);
 }
 
-export function ensureStarshipManagedInventoryInteractions(root, app, getManagedIds) {
+export function ensureStarshipManagedInventoryInteractions(root, app, getManagedIds, signal) {
+	const options = { capture: true };
+	if ( signal ) options.signal = signal;
 	root.addEventListener("inventory", event => {
 		if ( event.detail !== "use" ) return;
 		const actor = app?.actor;
@@ -608,7 +714,7 @@ export function ensureStarshipManagedInventoryInteractions(root, app, getManaged
 		}
 		event.preventDefault();
 		void useStarshipItem(item, actor, event);
-	}, { capture: true });
+	}, options);
 }
 
 export async function useStarshipItem(item, actor = item?.actor, event) {

@@ -4,6 +4,7 @@
  */
 
 import { getModuleId, SETTINGS_NAMESPACE } from "../module-support.mjs";
+import { bindStarshipRootListener } from "../starship-actor-sheet-contract.mjs";
 import {
 	deriveStarshipPools,
 	getLegacyStarshipActorSystem,
@@ -61,10 +62,8 @@ function getSheetForm(root, app) {
 		?? (root instanceof HTMLFormElement ? root : root.querySelector("form"));
 }
 
-export function ensureStarshipVitalsDelegate(root, app) {
-	if ( !root || root.dataset.sw5eVitalsDelegate === "1" ) return;
-	root.dataset.sw5eVitalsDelegate = "1";
-	root.addEventListener("click", event => {
+export function ensureStarshipVitalsDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eVitalsDelegate", "click", event => {
 		const configBtn = event.target.closest("[data-sw5e-vital-config]");
 		if ( !configBtn ) return;
 		const act = app?.actor;
@@ -77,16 +76,14 @@ export function ensureStarshipVitalsDelegate(root, app) {
 		event.preventDefault();
 		event.stopPropagation();
 		openStarshipVitalConfig(act, configBtn.dataset.sw5eVitalConfig);
-	});
+	}, signal);
 }
 
 /**
  * EDIT-only Ship’s Stores configuration cog (combined Fuel + Food dialog).
  */
-export function ensureStarshipShipsStoresConfigDelegate(root, app) {
-	if ( !root || root.dataset.sw5eShipsStoresConfigDelegate === "1" ) return;
-	root.dataset.sw5eShipsStoresConfigDelegate = "1";
-	root.addEventListener("click", event => {
+export function ensureStarshipShipsStoresConfigDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eShipsStoresConfigDelegate", "click", event => {
 		const configBtn = event.target.closest("[data-sw5e-ships-stores-config]");
 		if ( !configBtn || configBtn.disabled ) return;
 		const act = app?.actor;
@@ -99,16 +96,14 @@ export function ensureStarshipShipsStoresConfigDelegate(root, app) {
 		event.preventDefault();
 		event.stopPropagation();
 		openStarshipShipsStoresConfig(act);
-	});
+	}, signal);
 }
 
 /**
  * EDIT-only Fuel / Food replenishment cost-mode cogs (Slice 3B-2 / 3B-4).
  */
-export function ensureStarshipReplenishCostModeDelegate(root, app) {
-	if ( !root || root.dataset.sw5eReplenishCostModeDelegate === "1" ) return;
-	root.dataset.sw5eReplenishCostModeDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipReplenishCostModeDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eReplenishCostModeDelegate", "click", async event => {
 		const configBtn = event.target.closest("[data-sw5e-replenish-cost-mode]");
 		if ( !configBtn || configBtn.disabled ) return;
 		const act = app?.actor;
@@ -133,16 +128,14 @@ export function ensureStarshipReplenishCostModeDelegate(root, app) {
 				)
 			);
 		}
-	});
+	}, signal);
 }
 
 /**
  * EDIT-only Food capacity source cog (Size vs Custom).
  */
-export function ensureStarshipFoodCapSourceDelegate(root, app) {
-	if ( !root || root.dataset.sw5eFoodCapSourceDelegate === "1" ) return;
-	root.dataset.sw5eFoodCapSourceDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipFoodCapSourceDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eFoodCapSourceDelegate", "click", async event => {
 		const btn = event.target.closest("[data-sw5e-food-cap-source]");
 		if ( !btn || btn.disabled ) return;
 		const act = app?.actor;
@@ -163,7 +156,7 @@ export function ensureStarshipFoodCapSourceDelegate(root, app) {
 				"Could not save Food capacity source."
 			));
 		}
-	});
+	}, signal);
 }
 
 /** SoTG Systems subtab: `name=` controls sit inside the vehicle sheet form; persist on `change` via trusted update (see delegate). */
@@ -251,10 +244,8 @@ export function coerceStarshipDestructionTrack(raw) {
  * (the in-form early return would otherwise skip them; dnd5e does not persist these paths reliably from the sheet form).
  * Fallback: other Systems `name=` controls outside the form only.
  */
-export function ensureStarshipTrustedSystemPathDelegate(root, app) {
-	if ( !root || root.dataset.sw5eTrustedSystemDelegate === "1" ) return;
-	root.dataset.sw5eTrustedSystemDelegate = "1";
-	root.addEventListener("change", async event => {
+export function ensureStarshipTrustedSystemPathDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eTrustedSystemDelegate", "change", async event => {
 		const el = event.target;
 		if ( !(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) ) return;
 
@@ -349,17 +340,15 @@ export function ensureStarshipTrustedSystemPathDelegate(root, app) {
 		} catch ( err ) {
 			console.error("SW5E MODULE | Starship Systems tab fallback update failed.", err);
 		}
-	});
+	}, signal);
 }
 
 /**
  * Ship’s Stores shared actions — Consume / Restock (Fuel + Food).
  * Usable whenever the actor is editable (Play or Edit). Replaces visible Burn/Refuel.
  */
-export function ensureStarshipFuelActionsDelegate(root, app) {
-	if ( !root || root.dataset.sw5eFuelActionsDelegate === "1" ) return;
-	root.dataset.sw5eFuelActionsDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipFuelActionsDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eFuelActionsDelegate", "click", async event => {
 		const btn = event.target.closest("[data-sw5e-supplies-action]");
 		if ( !btn || btn.disabled ) return;
 		const act = app?.actor;
@@ -375,13 +364,11 @@ export function ensureStarshipFuelActionsDelegate(root, app) {
 		} catch ( err ) {
 			console.error("SW5E MODULE | Starship Supplies action failed.", err);
 		}
-	});
+	}, signal);
 }
 
-export function ensureStarshipRepairDelegate(root, app) {
-	if ( !root || root.dataset.sw5eRepairDelegate === "1" ) return;
-	root.dataset.sw5eRepairDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipRepairDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eRepairDelegate", "click", async event => {
 		const btn = event.target.closest("[data-sw5e-repair-action]");
 		if ( !btn || btn.disabled ) return;
 		const act = app?.actor;
@@ -402,13 +389,11 @@ export function ensureStarshipRepairDelegate(root, app) {
 				console.error("SW5E MODULE | Starship repair action failed.", err);
 			}
 		}
-	});
+	}, signal);
 }
 
-export function ensureStarshipLegacyRoutingDelegate(root, app) {
-	if ( !root || root.dataset.sw5eLegacyRoutingDelegate === "1" ) return;
-	root.dataset.sw5eLegacyRoutingDelegate = "1";
-	root.addEventListener("change", async event => {
+export function ensureStarshipLegacyRoutingDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eLegacyRoutingDelegate", "change", async event => {
 		const input = event.target.closest("[data-sw5e-legacy-power-routing-toggle]");
 		if ( !(input instanceof HTMLInputElement) ) return;
 		const act = app?.actor;
@@ -424,7 +409,7 @@ export function ensureStarshipLegacyRoutingDelegate(root, app) {
 		} catch ( err ) {
 			console.error("SW5E MODULE | Starship legacy power routing toggle failed.", err);
 		}
-	});
+	}, signal);
 }
 
 /**
@@ -474,11 +459,8 @@ export async function toggleStarshipCorePanelCollapse(toggle, app) {
 	}
 }
 
-export function ensureStarshipCorePanelCollapseDelegate(container, app) {
-	if ( !(container instanceof HTMLElement) ) return;
-	if ( container.dataset.sw5eCoreCollapseDelegate === "1" ) return;
-	container.dataset.sw5eCoreCollapseDelegate = "1";
-	container.addEventListener("click", async event => {
+export function ensureStarshipCorePanelCollapseDelegate(container, app, signal) {
+	bindStarshipRootListener(container, "sw5eCoreCollapseDelegate", "click", async event => {
 		if ( event.target.closest("[data-sw5e-crew-command], [data-sw5e-fuel-action], [data-sw5e-supplies-action]") ) return;
 		const crewRoleToggle = event.target.closest("[data-sw5e-crew-role-collapse]");
 		if ( crewRoleToggle ) {
@@ -492,7 +474,7 @@ export function ensureStarshipCorePanelCollapseDelegate(container, app) {
 		event.preventDefault();
 		event.stopPropagation();
 		await toggleStarshipCorePanelCollapse(collapseToggle, app);
-	});
+	}, signal);
 }
 
 /**
@@ -528,10 +510,8 @@ export async function toggleStarshipCrewRoleGroupCollapse(toggle, app) {
 	}
 }
 
-export function ensureStarshipAdvancedPowerDelegate(root, app) {
-	if ( !root || root.dataset.sw5eAdvancedPowerDelegate === "1" ) return;
-	root.dataset.sw5eAdvancedPowerDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipAdvancedPowerDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eAdvancedPowerDelegate", "click", async event => {
 		const spendBtn = event.target.closest("[data-sw5e-advanced-power-action='spend']");
 		if ( spendBtn && !spendBtn.disabled ) {
 			const act = app?.actor;
@@ -558,13 +538,11 @@ export function ensureStarshipAdvancedPowerDelegate(root, app) {
 				console.error("SW5E MODULE | Starship power die recovery failed.", err);
 			}
 		}
-	});
+	}, signal);
 }
 
-export function ensureStarshipSystemDamageDelegate(root, app) {
-	if ( !root || root.dataset.sw5eSystemDamageDelegate === "1" ) return;
-	root.dataset.sw5eSystemDamageDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipSystemDamageDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eSystemDamageDelegate", "click", async event => {
 		const pip = event.target.closest("[data-sw5e-system-damage-action='toggle-pip']");
 		if ( !pip || pip.disabled ) return;
 		const act = app?.actor;
@@ -589,13 +567,11 @@ export function ensureStarshipSystemDamageDelegate(root, app) {
 		} catch ( err ) {
 			console.error("SW5E MODULE | Starship system damage update failed.", err);
 		}
-	});
+	}, signal);
 }
 
-export function ensureStarshipDestructionSaveDelegate(root, app) {
-	if ( !root || root.dataset.sw5eDestructionSaveDelegate === "1" ) return;
-	root.dataset.sw5eDestructionSaveDelegate = "1";
-	root.addEventListener("click", async event => {
+export function ensureStarshipDestructionSaveDelegate(root, app, signal) {
+	bindStarshipRootListener(root, "sw5eDestructionSaveDelegate", "click", async event => {
 		const toggleBtn = event.target.closest("[data-sw5e-destruction-action='toggle']");
 		if ( toggleBtn ) {
 			event.preventDefault();
@@ -647,7 +623,7 @@ export function ensureStarshipDestructionSaveDelegate(root, app) {
 				console.error("SW5E MODULE | Starship destruction save reset failed.", err);
 			}
 		}
-	});
+	}, signal);
 }
 
 export function toggleStarshipDestructionTray(app, root, open) {

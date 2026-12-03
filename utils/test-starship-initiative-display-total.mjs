@@ -27,17 +27,17 @@ function fixture(overrides = {}) {
 			attributes: {
 				init: {
 					mod: 3,
-					bonus: "",
 					ability: "dex",
+					roll: { bonus: "" },
 					prof: { hasProficiency: false, flat: 0 },
 					total: 7
 				},
 				quality: { value: 4 }
 			},
 			abilities: {
-				dex: { mod: 3, bonuses: { check: "" } }
+				dex: { mod: 3, check: { roll: { bonus: "" } } }
 			},
-			bonuses: { abilities: { check: "" } }
+			rolls: { ability: { check: { bonus: "" } } }
 		},
 		flags: { dnd5e: {} }
 	};
@@ -77,33 +77,33 @@ test("quality value 99 does not change display", () => {
 
 test("does not use init.total", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
-		system: { attributes: { init: { total: 99, mod: 3, bonus: "" } } }
+		system: { attributes: { init: { total: 99, mod: 3, roll: { bonus: "" } } } }
 	})), 3, "ignore total 99");
 });
 
 test("finite initiative bonus adds", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
-		system: { attributes: { init: { mod: 3, bonus: "2" } } }
+		system: { attributes: { init: { mod: 3, roll: { bonus: "2" } } } }
 	})), 5, "mod+bonus");
 });
 
 test("bonus string 0 contributes 0 (finite)", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
-		system: { attributes: { init: { mod: 3, bonus: "0" } } }
+		system: { attributes: { init: { mod: 3, roll: { bonus: "0" } } } }
 	})), 3, "bonus 0");
 });
 
 test("non-finite bonus contributes nothing", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
-		system: { attributes: { init: { mod: 3, bonus: "nope" } } }
+		system: { attributes: { init: { mod: 3, roll: { bonus: "nope" } } } }
 	})), 3, "invalid bonus");
 });
 
 test("ability check bonus adds when finite", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
 		system: {
-			attributes: { init: { mod: 3, bonus: "", ability: "dex" } },
-			abilities: { dex: { bonuses: { check: "1" } } }
+			attributes: { init: { mod: 3, roll: { bonus: "" }, ability: "dex" } },
+			abilities: { dex: { check: { roll: { bonus: "1" } } } }
 		}
 	})), 4, "ability check bonus");
 });
@@ -111,8 +111,8 @@ test("ability check bonus adds when finite", () => {
 test("global check bonus adds when finite", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
 		system: {
-			attributes: { init: { mod: 3, bonus: "" } },
-			bonuses: { abilities: { check: "2" } }
+			attributes: { init: { mod: 3, roll: { bonus: "" } } },
+			rolls: { ability: { check: { bonus: "2" } } }
 		}
 	})), 5, "global check");
 });
@@ -123,7 +123,7 @@ test("proficiency flat adds when proficient", () => {
 			attributes: {
 				init: {
 					mod: 3,
-					bonus: "",
+					roll: { bonus: "" },
 					prof: { hasProficiency: true, flat: 2 }
 				}
 			}
@@ -137,7 +137,7 @@ test("proficiency ignored when not proficient", () => {
 			attributes: {
 				init: {
 					mod: 3,
-					bonus: "",
+					roll: { bonus: "" },
 					prof: { hasProficiency: false, flat: 2 }
 				}
 			}
@@ -147,8 +147,28 @@ test("proficiency ignored when not proficient", () => {
 
 test("higher mod updates display", () => {
 	assertEq(getStarshipInitiativeDisplayTotal(fixture({
-		system: { attributes: { init: { mod: 5, bonus: "" } } }
+		system: { attributes: { init: { mod: 5, roll: { bonus: "" } } } }
 	})), 5, "mod 5");
+});
+
+test("6.1.1 bonus paths add and deprecated paths do not", () => {
+	const current = getStarshipInitiativeDisplayTotal(fixture({
+		system: {
+			attributes: { init: { mod: 3, roll: { bonus: "2" } } },
+			abilities: { dex: { check: { roll: { bonus: "1" } } } },
+			rolls: { ability: { check: { bonus: "4" } } }
+		}
+	}));
+	assertEq(current, 10, "mod 3 + init 2 + ability 1 + global 4");
+	const deprecated = getStarshipInitiativeDisplayTotal(fixture({
+		system: {
+			attributes: { init: { mod: 3, bonus: "2", roll: { bonus: "" } } },
+			abilities: { dex: { bonuses: { check: "1" }, check: { roll: { bonus: "" } } } },
+			bonuses: { abilities: { check: "4" } },
+			rolls: { ability: { check: { bonus: "" } } }
+		}
+	}));
+	assertEq(deprecated, 3, "old paths ignored");
 });
 
 test("formatStarshipInitiativeTotal uses rebuilt sum", () => {

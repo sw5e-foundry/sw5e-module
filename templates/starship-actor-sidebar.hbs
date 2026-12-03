@@ -1,0 +1,25 @@
+<aside class="sheet-sidebar sw5e-starship-actor-sidebar">
+  <div class="portrait">
+    <img src="{{ actor.img }}" alt="{{ actor.name }}"
+         {{#if editable}}data-action="editImage" data-edit="img"{{else}}data-action="showArtwork"{{/if}}>
+  </div>
+  <div class="name">
+    {{#if editable}}
+    <input type="text" name="name" value="{{ sourceName }}">
+    {{else}}
+    <h1>{{ actor.name }}</h1>
+    {{/if}}
+  </div>
+  <div class="pills-group sw5e-starship-size">
+    <h3><span class="roboto-upper">{{ sizeLabel }}</span></h3>
+    {{#if editable}}
+    <select name="system.traits.size">
+      {{#each sizeOptions}}
+      <option value="{{ value }}" {{#if selected}}selected{{/if}}>{{ label }}</option>
+      {{/each}}
+    </select>
+    {{else}}
+    <span class="counter">{{ sizeLabelValue }}</span>
+    {{/if}}
+  </div>
+</aside>

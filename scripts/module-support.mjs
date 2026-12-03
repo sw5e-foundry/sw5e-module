@@ -1,4 +1,4 @@
-const LEGACY_MODULE_ID = "sw5e";
+export const LEGACY_MODULE_ID = "sw5e";
 const TEST_MODULE_ID = "sw5e-module-test";
 export const CANONICAL_MODULE_ID = "sw5e-module";
 export const HOOKS_NAMESPACE = LEGACY_MODULE_ID;

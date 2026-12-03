@@ -4,6 +4,7 @@
  */
 
 import { getModulePath } from "../module-support.mjs";
+import { bindStarshipRootListener } from "../starship-actor-sheet-contract.mjs";
 import {
 	deriveStarshipPools,
 	getDerivedStarshipRuntime,
@@ -110,20 +111,19 @@ export function suppressStockVehicleMovementSidebarForStarship(root, actor, app 
 	}
 }
 
-export function ensureStarshipMovementConfigBlocked(root, app, actor) {
+export function ensureStarshipMovementConfigBlocked(root, app, actor, signal) {
 	if ( !isSw5eStarshipActor(actor) ) return;
 	const shell = getStarshipSidebarShell(root, app);
 	if ( !(shell instanceof HTMLElement) ) return;
-	if ( shell.dataset.sw5eMovementConfigBound === "1" ) return;
-	shell.dataset.sw5eMovementConfigBound = "1";
-	shell.addEventListener("click", event => {
+	const resolvedSignal = signal ?? app?._sw5ePartListenerSignal ?? null;
+	bindStarshipRootListener(shell, "sw5eMovementConfigBound", "click", event => {
 		const target = event.target.closest("[data-action=\"showConfiguration\"][data-config=\"movement\"]");
 		if ( !target ) return;
 		event.preventDefault();
 		event.stopPropagation();
 		event.stopImmediatePropagation();
 		void openStarshipMovementConfig(actor, app, { isEditMode: isStarshipSheetEditMode(app) });
-	}, true);
+	}, resolvedSignal, { capture: true });
 }
 
 export function buildStarshipSidebarMovementContext(actor, app = null, { runtime } = {}) {
@@ -604,6 +604,13 @@ export function bindStarshipSidebarDamageReduction(block, actor, app) {
 	if ( !(input instanceof HTMLInputElement) ) return;
 	if ( input.dataset.sw5eDrBound === "1" ) return;
 	input.dataset.sw5eDrBound = "1";
+	const signal = app?._sw5ePartListenerSignal ?? null;
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( input.dataset.sw5eDrBound === "1" ) delete input.dataset.sw5eDrBound;
+		}, { once: true });
+	}
+	const listen = signal ? { signal } : undefined;
 
 	input.addEventListener("keydown", event => {
 		if ( event.key === "Enter" ) event.currentTarget.blur();
@@ -611,7 +618,7 @@ export function bindStarshipSidebarDamageReduction(block, actor, app) {
 			event.currentTarget.value = event.currentTarget.defaultValue;
 			event.currentTarget.blur();
 		}
-	});
+	}, listen);
 
 	input.addEventListener("change", async event => {
 		const act = app?.actor ?? actor;
@@ -625,7 +632,7 @@ export function bindStarshipSidebarDamageReduction(block, actor, app) {
 			consumeStarshipPendingSidebarScroll(app);
 			console.error("SW5E MODULE | Starship sidebar damage reduction update failed.", err);
 		}
-	});
+	}, listen);
 }
 
 async function renderStarshipSidebarDamageReductionFull(root, actor, app = null, ctx = null, signature = null, renderGen = null) {
@@ -1009,11 +1016,17 @@ export function bindStarshipSidebarMovementConfig(movementBlock, actor, app) {
 	if ( !(button instanceof HTMLButtonElement) ) return;
 	if ( button.dataset.sw5eMovementConfigBound === "1" ) return;
 	button.dataset.sw5eMovementConfigBound = "1";
+	const signal = app?._sw5ePartListenerSignal ?? null;
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( button.dataset.sw5eMovementConfigBound === "1" ) delete button.dataset.sw5eMovementConfigBound;
+		}, { once: true });
+	}
 	button.addEventListener("click", event => {
 		event.preventDefault();
 		event.stopPropagation();
 		void openStarshipMovementConfig(actor, app, { isEditMode: isStarshipSheetEditMode(app) });
-	});
+	}, signal ? { signal } : undefined);
 }
 
 
@@ -1065,21 +1078,28 @@ export function bindStarshipVitalsMeterControls(root, actor, app) {
 		if ( !(input instanceof HTMLInputElement) ) continue;
 		if ( meter.dataset.sw5eVitalMeterBound === "1" ) continue;
 		meter.dataset.sw5eVitalMeterBound = "1";
+		const signal = app?._sw5ePartListenerSignal ?? null;
+		if ( signal ) {
+			signal.addEventListener("abort", () => {
+				if ( meter.dataset.sw5eVitalMeterBound === "1" ) delete meter.dataset.sw5eVitalMeterBound;
+			}, { once: true });
+		}
+		const listen = signal ? { signal } : undefined;
 		meter.classList.toggle("sw5e-starship-vital-play-meter--interactive", playMode);
 		if ( !playMode ) continue;
 
 		meter.addEventListener("click", event => {
 			if ( isStarshipSheetEditMode(app) || app?.isEditable === false ) return;
 			toggleStarshipVitalMeterDisplay(event, true);
-		});
-		input.addEventListener("blur", event => toggleStarshipVitalMeterDisplay(event, false));
+		}, listen);
+		input.addEventListener("blur", event => toggleStarshipVitalMeterDisplay(event, false), listen);
 		input.addEventListener("keydown", event => {
 			if ( event.key === "Enter" ) event.currentTarget.blur();
 			if ( event.key === "Escape" ) {
 				event.currentTarget.value = event.currentTarget.defaultValue;
 				event.currentTarget.blur();
 			}
-		});
+		}, listen);
 		input.addEventListener("change", async event => {
 			const path = event.currentTarget.getAttribute("data-sw5e-vital-path");
 			if ( !path || !STARSHIP_VITAL_INLINE_PATHS.has(path) ) return;
@@ -1101,7 +1121,7 @@ export function bindStarshipVitalsMeterControls(root, actor, app) {
 				consumeStarshipPendingSidebarScroll(app);
 				console.error("SW5E MODULE | Starship vital inline update failed.", err);
 			}
-		});
+		}, listen);
 	}
 }
 

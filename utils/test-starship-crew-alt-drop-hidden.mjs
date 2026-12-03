@@ -135,16 +135,22 @@ async function withGameUserAsync(user, fn) {
 	}
 }
 
-test("drop wrapper passes hidden intent without writing crewProfiles paths", () => {
-	const start = DROP_SRC.indexOf("function registerStarshipCrewDropWrapper");
-	const end = DROP_SRC.indexOf("\nasync function renderStarshipLayer", start);
-	assert.ok(start >= 0 && end > start, "drop wrapper region located");
+test("drop handler passes hidden intent without writing crewProfiles paths", () => {
+	const start = DROP_SRC.indexOf("export async function handleStarshipSheetActorDrop");
+	const end = DROP_SRC.indexOf("\nfunction getStarshipCoreWrapperState", start);
+	assert.ok(start >= 0 && end > start, "drop handler region located");
 	const region = DROP_SRC.slice(start, end);
 	assert.match(region, /hiddenIntent/);
 	assert.match(region, /hidden:\s*true/);
 	assert.match(region, /event\?\.altKey/);
 	assert.doesNotMatch(region, /crewProfiles/);
 	assert.doesNotMatch(region, /flags\.sw5e\.starship\.crewProfiles/);
+	const wrapperStart = DROP_SRC.indexOf("function registerStarshipCrewDropWrapper");
+	const wrapperEnd = DROP_SRC.indexOf("\nasync function renderStarshipLayer", wrapperStart);
+	assert.ok(wrapperStart >= 0 && wrapperEnd > wrapperStart, "drop wrapper region located");
+	const wrapper = DROP_SRC.slice(wrapperStart, wrapperEnd);
+	assert.match(wrapper, /handleStarshipSheetActorDrop/);
+	assert.doesNotMatch(wrapper, /crewProfiles/);
 });
 
 await testAsync("GM deploy with hidden:true writes membership + profile in one starship.update", async () => {

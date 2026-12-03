@@ -1,5 +1,6 @@
 import { getModuleId, getModulePath } from "./module-support.mjs";
 import { isSw5eStarshipActor } from "./patch/starship-movement.mjs";
+import { isDedicatedStarshipSheet } from "./starship-actor-sheet-contract.mjs";
 
 /** Phase 1 starship Effects tab condition IDs (distinct from creature conditionTypes). */
 export const STARSHIP_CONDITION_IDS = Object.freeze([
@@ -542,9 +543,10 @@ function ensureStarshipSlowedLevelDelegate(root, app) {
 }
 
 function shouldApplyStarshipEffectsConditions(sheet) {
+	if ( !isSw5eStarshipActor(sheet?.actor) ) return false;
+	if ( isDedicatedStarshipSheet(sheet) ) return true;
 	const VAS = globalThis.dnd5e?.applications?.actor?.VehicleActorSheet;
-	if ( !VAS || !(sheet instanceof VAS) ) return false;
-	return isSw5eStarshipActor(sheet.actor);
+	return Boolean(VAS && sheet instanceof VAS);
 }
 
 /**

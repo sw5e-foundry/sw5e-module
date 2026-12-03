@@ -241,9 +241,14 @@ export function prepareStarshipSotgItemContextMenu(element, app) {
  * @param {HTMLElement} wrapper `.sw5e-starship-tab`
  * @param {object} app
  */
-export function ensureStarshipSotgItemRowInteractions(wrapper, app) {
+export function ensureStarshipSotgItemRowInteractions(wrapper, app, signal) {
 	if ( !(wrapper instanceof HTMLElement) || _sw5eSotgItemParityWrappers.has(wrapper) ) return;
 	_sw5eSotgItemParityWrappers.add(wrapper);
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			_sw5eSotgItemParityWrappers.delete(wrapper);
+		}, { once: true });
+	}
 
 	const ContextMenu5e = getDnd5eContextMenu5e();
 	if ( ContextMenu5e ) {
@@ -264,7 +269,7 @@ export function ensureStarshipSotgItemRowInteractions(wrapper, app) {
 		event.preventDefault();
 		event.stopImmediatePropagation();
 		CM.triggerEvent(event);
-	}, { capture: true });
+	}, signal ? { capture: true, signal } : { capture: true });
 
 	wrapper.addEventListener("click", event => {
 		const t = getEventTargetElement(event);
@@ -276,5 +281,5 @@ export function ensureStarshipSotgItemRowInteractions(wrapper, app) {
 		if ( !row || !nameCell.contains(t) ) return;
 		event.preventDefault();
 		void onStarshipSotgPrimaryItemAction(app, row, event);
-	});
+	}, signal ? { signal } : undefined);
 }

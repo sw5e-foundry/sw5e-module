@@ -22,6 +22,7 @@ import {
 	resolveStarshipSlowedLevel
 } from "./starship-system-damage.mjs";
 import { resolveStarshipDefaultAdvantageMode, postStarshipSaveAutoFailMessage, shouldStarshipSaveAutoFail } from "./starship-roll-modifiers.mjs";
+import { retainDedicatedStarshipSheetClass } from "./starship-actor-sheet-contract.mjs";
 import {
 	getSpaceStationFixedMovement,
 	getSpaceStationHyperspaceTravelTimeMultiplier,
@@ -663,7 +664,9 @@ export function normalizeLegacyStarshipActorData(data) {
 	data.type = "vehicle";
 	data.flags ??= {};
 	data.flags.core ??= {};
+	const retainedSheetClass = retainDedicatedStarshipSheetClass(data.flags.core.sheetClass);
 	delete data.flags.core.sheetClass;
+	if ( retainedSheetClass ) data.flags.core.sheetClass = retainedSheetClass;
 	data.system = buildVehicleSystem(legacySystem, data.items ?? [], currentSystem);
 
 	const abilities = mergeVehicleAbilityValues(currentSystem.abilities, legacySystem.abilities);

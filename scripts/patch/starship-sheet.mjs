@@ -10,6 +10,7 @@ import {
 	rollStarshipSkill
 } from "../starship-data.mjs";
 import { shouldShowStarshipPowerRouting, isLegacyPowerRoutingOverrideEnabled, STARSHIP_LEGACY_POWER_ROUTING_FLAG } from "../starship-routing-gate.mjs";
+import { shouldApplyLegacyStarshipSheetInjection } from "../starship-actor-sheet-contract.mjs";
 import {
 	buildVehicleStarshipCrewContext,
 	canCurrentUserDeployStarshipCrewRole,
@@ -53,6 +54,7 @@ import {
 } from "../starship-sheet-categorize.mjs";
 import {
 	ensureStarshipCargoInventoryInteractions,
+	ensureStarshipSectionCreateControls,
 	ensureStarshipDefaultShowVehicleAbilities,
 	ensureStarshipFeaturesInventoryInteractions,
 	ensureStarshipModificationsSectionHeaderSync,
@@ -271,6 +273,50 @@ async function renderStarshipCoreInnerHtml(coreRenderData) {
 	);
 }
 
+/**
+ * Core tab HTML for the dedicated starship sheet.
+ * @param {object} app
+ * @param {Actor} actor
+ * @returns {Promise<string>}
+ */
+export async function renderDedicatedStarshipCoreHtml(app, actor) {
+	if ( !isSw5eStarshipActor(actor) ) return "";
+	const showPowerRouting = shouldShowStarshipPowerRouting(actor);
+	const runtime = getDerivedStarshipRuntime(actor, { showPowerRouting });
+	const { coreRenderData } = buildStarshipCoreRenderData(app, actor, runtime, {
+		integrated: true,
+		showPowerRouting
+	});
+	return renderStarshipCoreInnerHtml(coreRenderData);
+}
+
+/**
+ * Deploy a dropped character or NPC onto a starship.
+ * Returns true when the drop is consumed, including unsupported actor types.
+ * @param {object} sheet
+ * @param {DragEvent} event
+ * @param {Actor|null} droppedActor
+ * @returns {Promise<boolean>}
+ */
+export async function handleStarshipSheetActorDrop(sheet, event, droppedActor) {
+	const starship = sheet?.actor ?? sheet?.document ?? null;
+	if ( !isSw5eStarshipActor(starship) ) return false;
+	if ( !droppedActor || (droppedActor.type !== "character" && droppedActor.type !== "npc") ) return true;
+	if ( !canCurrentUserDeployStarshipCrewRole(starship, droppedActor, "crew") ) {
+		warnStarshipActorUpdateDenied();
+		return true;
+	}
+	const hiddenIntent = event?.altKey === true && globalThis.game?.user?.isGM === true;
+	const ok = await deployStarshipCrew(
+		starship,
+		droppedActor,
+		"crew",
+		hiddenIntent ? { hidden: true } : undefined
+	);
+	if ( ok !== true ) warnStarshipActorUpdateDenied();
+	return true;
+}
+
 function getStarshipCoreWrapperState(nav, panelParent) {
 	const navEntries = Array.from(nav?.querySelectorAll?.(`[data-tab="${STARSHIP_TAB_ID}"]`) ?? [])
 		.filter(node => node instanceof HTMLElement);
@@ -288,7 +334,7 @@ function removeStarshipCoreOwnershipDom(nav, panelParent) {
 	for ( const panel of panelParent?.querySelectorAll?.(`.sw5e-starship-tab[data-tab="${STARSHIP_TAB_ID}"]`) ?? [] ) panel.remove();
 }
 
-function ensureStarshipCoreInteractions(wrapper, app, actor) {
+export function ensureStarshipCoreInteractions(wrapper, app, actor, signal) {
 	if ( !(wrapper instanceof HTMLElement) ) return;
 	if ( wrapper.dataset.sw5eCoreInteractionsBound === "1" ) {
 		ensureStarshipSotgItemRowInteractions(wrapper, app);
@@ -301,11 +347,16 @@ function ensureStarshipCoreInteractions(wrapper, app, actor) {
 	}
 
 	wrapper.dataset.sw5eCoreInteractionsBound = "1";
-	ensureStarshipSotgItemRowInteractions(wrapper, app);
-	ensureStarshipCorePanelCollapseDelegate(wrapper, app);
-	ensureStarshipAssignedCrewSearch(wrapper, app);
-	ensureStarshipCrewRosterGroupCollapse(wrapper, app);
-	ensureStarshipCrewRosterOpenActor(wrapper, app);
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( wrapper.dataset.sw5eCoreInteractionsBound === "1" ) delete wrapper.dataset.sw5eCoreInteractionsBound;
+		}, { once: true });
+	}
+	ensureStarshipSotgItemRowInteractions(wrapper, app, signal);
+	ensureStarshipCorePanelCollapseDelegate(wrapper, app, signal);
+	ensureStarshipAssignedCrewSearch(wrapper, app, signal);
+	ensureStarshipCrewRosterGroupCollapse(wrapper, app, signal);
+	ensureStarshipCrewRosterOpenActor(wrapper, app, signal);
 	ensureStarshipCrewRosterContextMenu(wrapper, app);
 
 	const handleTabClick = async event => {
@@ -402,7 +453,8 @@ function ensureStarshipCoreInteractions(wrapper, app, actor) {
 		}
 	};
 
-	wrapper.addEventListener("click", handleTabClick, { capture: true });
+	const clickOptions = signal ? { signal } : undefined;
+	wrapper.addEventListener("click", handleTabClick, signal ? { capture: true, signal } : { capture: true });
 
 	wrapper.addEventListener("click", event => {
 		const ctl = event.target.closest("[data-sw5e-sotg-tab], [data-sw5e-sotg-goto]");
@@ -411,7 +463,7 @@ function ensureStarshipCoreInteractions(wrapper, app, actor) {
 		const id = ctl.getAttribute("data-sw5e-sotg-tab") || ctl.getAttribute("data-sw5e-sotg-goto");
 		if ( !id ) return;
 		activateSotgSubTab(wrapper, app, id);
-	});
+	}, clickOptions);
 
 	wrapper.addEventListener("click", async event => {
 		const btn = event.target.closest("[data-sw5e-crew-command]");
@@ -465,7 +517,7 @@ function ensureStarshipCoreInteractions(wrapper, app, actor) {
 		} finally {
 			btn.disabled = false;
 		}
-	});
+	}, clickOptions);
 }
 
 
@@ -610,9 +662,15 @@ function scheduleStarshipAbilitySaveTabSync(root, app) {
 	requestAnimationFrame(run);
 }
 
-function ensureStarshipAbilitySaveTabModeSync(root, app) {
+function ensureStarshipAbilitySaveTabModeSync(root, app, signal) {
 	if ( !(root instanceof HTMLElement) || root.dataset.sw5eAbilitySaveTabModeBound === "1" ) return;
 	root.dataset.sw5eAbilitySaveTabModeBound = "1";
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( root.dataset.sw5eAbilitySaveTabModeBound === "1" ) delete root.dataset.sw5eAbilitySaveTabModeBound;
+		}, { once: true });
+	}
+	const listen = signal ? { signal } : undefined;
 
 	const onModeChange = () => {
 		const panel = root.querySelector(".sw5e-starship-panel");
@@ -622,12 +680,12 @@ function ensureStarshipAbilitySaveTabModeSync(root, app) {
 
 	root.addEventListener("change", event => {
 		if ( event.target?.matches?.("slide-toggle.mode-slider, .mode-slider") ) onModeChange();
-	});
+	}, listen);
 	root.addEventListener("click", event => {
 		if ( event.target?.closest?.("slide-toggle.mode-slider, .mode-slider") ) {
 			queueMicrotask(() => requestAnimationFrame(onModeChange));
 		}
-	});
+	}, listen);
 }
 
 
@@ -660,18 +718,24 @@ function syncStarshipOverviewAuthoritativeAbilityInput(input) {
 	hidden.value = input.value;
 }
 
-function ensureStarshipOverviewAbilityMirrors(root, _app, actor) {
+function ensureStarshipOverviewAbilityMirrors(root, _app, actor, signal) {
 	if ( !isSw5eStarshipActor(actor) ) return;
 	if ( !root || root.dataset.sw5eOverviewAbilityMirrorBound === "1" ) return;
 	root.dataset.sw5eOverviewAbilityMirrorBound = "1";
+	if ( signal ) {
+		signal.addEventListener("abort", () => {
+			if ( root.dataset.sw5eOverviewAbilityMirrorBound === "1" ) delete root.dataset.sw5eOverviewAbilityMirrorBound;
+		}, { once: true });
+	}
 	const sync = event => {
 		const el = event.target;
 		if ( !(el instanceof HTMLInputElement) ) return;
 		if ( !el.matches("[data-sw5e-overview-edit-ability]") ) return;
 		syncStarshipOverviewAuthoritativeAbilityInput(el);
 	};
-	root.addEventListener("input", sync);
-	root.addEventListener("change", sync);
+	const listen = signal ? { signal } : undefined;
+	root.addEventListener("input", sync, listen);
+	root.addEventListener("change", sync, listen);
 }
 
 /**
@@ -993,7 +1057,7 @@ function partitionStarshipGroups(actor) {
  * Throttled per actor uuid for the session to avoid toast spam on re-render.
  * @param {Actor} actor
  */
-function maybeWarnSpaceStationUndersized(actor) {
+export function maybeWarnSpaceStationUndersized(actor) {
 	if ( !isActiveSpaceStationActor(actor) ) return;
 	if ( !isSpaceStationSizeBelowLarge(actor) ) return;
 	const uuid = actor.uuid ?? actor.id;
@@ -1202,25 +1266,9 @@ function registerStarshipCrewDropWrapper() {
 	starshipCrewDropWrapped = true;
 	try {
 		libWrapper.register(getModuleId(), "dnd5e.applications.actor.VehicleActorSheet.prototype._onDropActor", async function(wrapped, event, actor, ...rest) {
-			const starship = this.actor ?? this.document ?? null;
-			if ( !isSw5eStarshipActor(starship) ) return wrapped(event, actor, ...rest);
-
-			// Short-circuit stock _onAdjustCrew for SW5E starships (unsupported types stay silent).
-			if ( !actor || (actor.type !== "character" && actor.type !== "npc") ) return;
-
-			if ( !canCurrentUserDeployStarshipCrewRole(starship, actor, "crew") ) {
-				warnStarshipActorUpdateDenied();
-				return;
-			}
-
-			const hiddenIntent = event?.altKey === true && globalThis.game?.user?.isGM === true;
-			const ok = await deployStarshipCrew(
-				starship,
-				actor,
-				"crew",
-				hiddenIntent ? { hidden: true } : undefined
-			);
-			if ( ok !== true ) warnStarshipActorUpdateDenied();
+			const handled = await handleStarshipSheetActorDrop(this, event, actor);
+			if ( handled ) return;
+			return wrapped(event, actor, ...rest);
 		}, "MIXED");
 	} catch ( err ) {
 		console.warn("SW5E MODULE | Could not wrap VehicleActorSheet._onDropActor for starship crew deploy.", err);
@@ -1229,7 +1277,7 @@ function registerStarshipCrewDropWrapper() {
 
 async function renderStarshipLayer(app, html, data, options) {
 	const actor = data.actor ?? app.actor;
-	if ( !isSw5eStarshipActor(actor) ) return;
+	if ( !shouldApplyLegacyStarshipSheetInjection(app, actor) ) return;
 	const renderGen = beginStarshipSheetRender(app);
 	const renderDecision = getStarshipRenderDecision(app, options);
 	const coreDecision = renderDecision?.coreDecision
@@ -1430,6 +1478,36 @@ async function renderStarshipLayer(app, html, data, options) {
 		clearStarshipRenderDecision(app, options);
 		bindStarshipSheetImageFallbacks(root);
 	}
+}
+
+/**
+ * Bind the dedicated sheet's persistent controls.
+ * Root listeners stay for the life of the sheet element. Part listeners follow the core tab.
+ * @param {HTMLElement} root
+ * @param {object} app
+ * @param {Actor} actor
+ * @param {AbortSignal} rootSignal
+ * @param {AbortSignal} partSignal
+ */
+export function bindDedicatedStarshipSheetControls(root, app, actor, rootSignal, partSignal) {
+	ensureStarshipAbilitySaveTabModeSync(root, app, rootSignal);
+	ensureStarshipTrustedSystemPathDelegate(root, app, rootSignal);
+	ensureStarshipVitalsDelegate(root, app, rootSignal);
+	ensureStarshipFuelActionsDelegate(root, app, rootSignal);
+	ensureStarshipShipsStoresConfigDelegate(root, app, rootSignal);
+	ensureStarshipReplenishCostModeDelegate(root, app, rootSignal);
+	ensureStarshipFoodCapSourceDelegate(root, app, rootSignal);
+	ensureStarshipRepairDelegate(root, app, rootSignal);
+	ensureStarshipLegacyRoutingDelegate(root, app, rootSignal);
+	ensureStarshipAdvancedPowerDelegate(root, app, rootSignal);
+	ensureStarshipDestructionSaveDelegate(root, app, rootSignal);
+	ensureStarshipSystemDamageDelegate(root, app, rootSignal);
+	ensureStarshipOverviewAbilityMirrors(root, app, actor, rootSignal);
+	const core = root.querySelector(`.sw5e-starship-tab[data-tab="${STARSHIP_TAB_ID}"]`);
+	ensureStarshipCoreInteractions(core, app, actor, partSignal);
+	ensureStarshipCargoInventoryInteractions(root, app, partSignal);
+	ensureStarshipFeaturesInventoryInteractions(root, app, partSignal);
+	ensureStarshipSectionCreateControls(root);
 }
 
 export function patchStarshipSheet() {

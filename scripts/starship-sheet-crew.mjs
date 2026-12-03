@@ -4,6 +4,7 @@
  * Live path does not import categorize (getCompendiumPack from ids).
  */
 
+import { bindStarshipRootListener } from "./starship-actor-sheet-contract.mjs";
 import {
 	buildVehicleAvailableActors,
 	buildVehicleStarshipCrewContext,
@@ -517,7 +518,7 @@ export function applyStarshipAssignedCrewSearchFilter(wrapper, query, app = null
  * @param {HTMLElement} wrapper
  * @param {object} app
  */
-export function ensureStarshipAssignedCrewSearch(wrapper, app) {
+export function ensureStarshipAssignedCrewSearch(wrapper, app, signal) {
 	if ( !(wrapper instanceof HTMLElement) ) return;
 	const input = wrapper.querySelector("input.sw5e-starship-crew-assigned-search");
 	if ( !(input instanceof HTMLInputElement) ) return;
@@ -528,15 +529,13 @@ export function ensureStarshipAssignedCrewSearch(wrapper, app) {
 	if ( input.value !== stored ) input.value = stored;
 	applyStarshipAssignedCrewSearchFilter(wrapper, stored, app);
 
-	if ( wrapper.dataset.sw5eAssignedCrewSearchDelegate === "1" ) return;
-	wrapper.dataset.sw5eAssignedCrewSearchDelegate = "1";
-	wrapper.addEventListener("input", event => {
+	bindStarshipRootListener(wrapper, "sw5eAssignedCrewSearchDelegate", "input", event => {
 		const target = event.target;
 		if ( !(target instanceof HTMLInputElement) ) return;
 		if ( !target.classList.contains("sw5e-starship-crew-assigned-search") ) return;
 		if ( app ) app._sw5eAssignedCrewSearchQuery = target.value;
 		applyStarshipAssignedCrewSearchFilter(wrapper, target.value, app);
-	});
+	}, signal);
 }
 
 /**
@@ -544,11 +543,9 @@ export function ensureStarshipAssignedCrewSearch(wrapper, app) {
  * @param {HTMLElement} wrapper
  * @param {object} app
  */
-export function ensureStarshipCrewRosterGroupCollapse(wrapper, app) {
+export function ensureStarshipCrewRosterGroupCollapse(wrapper, app, signal) {
 	if ( !(wrapper instanceof HTMLElement) ) return;
-	if ( wrapper.dataset.sw5eCrewRosterCollapseDelegate === "1" ) return;
-	wrapper.dataset.sw5eCrewRosterCollapseDelegate = "1";
-	wrapper.addEventListener("click", event => {
+	bindStarshipRootListener(wrapper, "sw5eCrewRosterCollapseDelegate", "click", event => {
 		const btn = event.target?.closest?.("[data-sw5e-crew-roster-collapse]");
 		if ( !(btn instanceof HTMLElement) ) return;
 		event.preventDefault();
@@ -565,7 +562,7 @@ export function ensureStarshipCrewRosterGroupCollapse(wrapper, app) {
 		const willCollapse = !group.classList.contains("is-collapsed");
 		app._sw5eCrewRosterGroupCollapse[key] = willCollapse;
 		syncCrewRosterGroupCollapsedDom(group, willCollapse);
-	});
+	}, signal);
 }
 
 /**
@@ -573,11 +570,9 @@ export function ensureStarshipCrewRosterGroupCollapse(wrapper, app) {
  * @param {HTMLElement} wrapper
  * @param {object} _app
  */
-export function ensureStarshipCrewRosterOpenActor(wrapper, _app) {
+export function ensureStarshipCrewRosterOpenActor(wrapper, _app, signal) {
 	if ( !(wrapper instanceof HTMLElement) ) return;
-	if ( wrapper.dataset.sw5eCrewRosterOpenActorDelegate === "1" ) return;
-	wrapper.dataset.sw5eCrewRosterOpenActorDelegate = "1";
-	wrapper.addEventListener("click", event => {
+	bindStarshipRootListener(wrapper, "sw5eCrewRosterOpenActorDelegate", "click", event => {
 		const target = getEventTargetElement(event);
 		if ( !target ) return;
 		if ( target.closest("[data-sw5e-crew-command], [data-sw5e-crew-roster-collapse], [data-context-menu]") ) return;
@@ -587,7 +582,7 @@ export function ensureStarshipCrewRosterOpenActor(wrapper, _app) {
 		if ( !row ) return;
 		event.preventDefault();
 		void openStarshipCrewRosterActorSheet(row.getAttribute("data-actor-uuid"));
-	});
+	}, signal);
 }
 
 /**

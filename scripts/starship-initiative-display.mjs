@@ -45,7 +45,7 @@ export function getStarshipInitiativeDisplayTotal(actor) {
 		hasComponent = true;
 	}
 
-	const initiativeBonus = simplifyPreparedInitiativeBonus(init.bonus, rollData);
+	const initiativeBonus = simplifyPreparedInitiativeBonus(init.roll?.bonus, rollData);
 	if ( initiativeBonus !== null ) {
 		total += initiativeBonus;
 		hasComponent = true;
@@ -55,13 +55,13 @@ export function getStarshipInitiativeDisplayTotal(actor) {
 		|| globalThis.CONFIG?.DND5E?.defaultAbilities?.initiative
 		|| "dex";
 	const ability = system.abilities?.[abilityId];
-	const abilityCheckBonus = simplifyPreparedInitiativeBonus(ability?.bonuses?.check, rollData);
+	const abilityCheckBonus = simplifyPreparedInitiativeBonus(ability?.check?.roll?.bonus, rollData);
 	if ( abilityCheckBonus !== null ) {
 		total += abilityCheckBonus;
 		hasComponent = true;
 	}
 
-	const globalCheckBonus = simplifyPreparedInitiativeBonus(system.bonuses?.abilities?.check, rollData);
+	const globalCheckBonus = simplifyPreparedInitiativeBonus(system.rolls?.ability?.check?.bonus, rollData);
 	if ( globalCheckBonus !== null ) {
 		total += globalCheckBonus;
 		hasComponent = true;
