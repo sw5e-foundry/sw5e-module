@@ -1,5 +1,22 @@
 ## Changelog
 
+### [Unreleased]
+
+Not tagged. Not published.
+
+#### Fixed
+
+- World migration no longer deletes owned items. When an actor needed a full-source migration, its embedded ActiveEffects were rebuilt from partial updates that carried only `_id` and `img`. The items holding them became invalid, and the write deleted them. The affected items were mostly backgrounds, species and feats whose effects used legacy `modules/sw5e/` icons. Embedded updates are now merged into existing items and effects by `_id`. A fully migrated owned item replaces its old source.
+- Migration refuses a write that would lose embedded documents. This covers Actor, Item, unlinked-token ActorDelta and Scene writes, in the world and in world compendia. Before each write, the migration applies the change to an isolated copy with Foundry's own data model, never to the live document. It then checks that every embedded Item and ActiveEffect is still present: those the migration read, those in the live collection, invalid ones, and those the change supplies. A full-source change is built with invalid children rejected rather than dropped. A token delta must keep its tombstones and every inherited item and effect, and may not add a tombstone. If the check cannot be performed, the write is refused. A refused write leaves the document unchanged and records a document failure. The run ends `completed-with-errors` and does not stamp, so the migration runs again on the next GM load.
+
+#### Recovery
+
+A world that lost items in an earlier migration does not get them back from this fix. Restore the backup you made before upgrading, install this fix, and migrate again. Without a backup, the deleted items have to be added again by hand.
+
+#### Validation
+
+Verified from a checkout on Foundry **14.371** and dnd5e **6.1.2** with a disposable copy of a beta world. Every embedded item and effect was kept by ID on disk: 1,007 items, 90 item effects and 16 actor effects across 68 actors. Three loads completed with no failures, and loads 2 and 3 were identical. A test-only fault was refused with the documents preserved, and the next load migrated them. After the guard was extended, a fresh copy migrated with the same results: two loads with no failures and no refused writes. All 423 token-delta records were kept, including 34 delta effects and 2 tombstones, and classes, species and character levels were correct. Against live documents, the guard accepted safe Actor, token-delta and Scene changes. It refused new tombstones, lost item effects, lost inherited documents and documents Foundry drops during the update, and it left the live documents unchanged. Stamp persistence was not tested: it needs a versioned package. Writes made outside the guarded path are not covered: the legacy world-payload importer's full-source upserts, the legacy Item pack envelope repair, Auto-Thrusters and B-Wing remediation, and Foundry's own `pack.migrate()`.
+
 ### [2.0.4 Alpha] 2026-12-04
 
 Published prerelease: https://github.com/sw5e-foundry/sw5e-module/releases/tag/2.0.4. Tag `2.0.4` is `cfe128635`. (Status corrected 2026-12-15 from the GitHub release object; this entry previously said "Not tagged. Not published.")

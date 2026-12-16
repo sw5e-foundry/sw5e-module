@@ -212,8 +212,9 @@ function collectItemCollectionLossViolations(liveItem, payloadItem, identity={})
 }
 
 /**
- * Collect guarded-collection loss violations for a write candidate. Only full-source
- * (`recursive: false`) writes can delete keys, so recursive diff writes are not checked.
+ * Collect advancement/activity loss violations for a write candidate. Only full-source
+ * (`recursive: false`) writes can delete keys, so recursive diff writes are not checked
+ * here. Embedded Item/ActiveEffect loss is checked by collectEmbeddedLossViolations.
  * @param {object} candidate
  * @returns {object[]}
  */
@@ -251,8 +252,616 @@ function collectCandidateCollectionLossViolations(candidate) {
 	return violations;
 }
 
+/* -------------------------------------------- */
+/*  Embedded Document Loss Guard                */
+/* -------------------------------------------- */
+
+const EMBEDDED_GUARD_DOCUMENT_TYPES = ["Actor", "Item"];
+
+function getEmbeddedGuardIdentity(candidate) {
+	return {
+		documentType: candidate?.documentType ?? null,
+		documentId: candidate?.documentId ?? null,
+		documentUuid: candidate?.document?.uuid ?? null,
+		documentName: candidate?.logName ?? null,
+		caller: candidate?.caller ?? null,
+		operation: candidate?.caller ?? "persistSourceMigration"
+	};
+}
+
+/**
+ * IDs of the entries in a source array. ID-string refs count as entries.
+ * @param {Array|undefined} entries
+ * @returns {Set<string>}
+ */
+function getSourceEntryIds(entries) {
+	const ids = new Set();
+	if ( !Array.isArray(entries) ) return ids;
+	for ( const entry of entries ) {
+		const id = (typeof entry === "string") ? entry : (entry?._id ?? entry?.id ?? null);
+		if ( id ) ids.add(id);
+	}
+	return ids;
+}
+
+/**
+ * IDs of a live embedded collection: valid documents and invalid (hidden) documents.
+ * @param {object|undefined} collection
+ * @returns {Set<string>}
+ */
+function getLiveCollectionIds(collection) {
+	const ids = new Set();
+	if ( !collection ) return ids;
+	const entries = Array.isArray(collection.contents) ? collection.contents
+		: (typeof collection.values === "function" ? Array.from(collection.values()) : []);
+	for ( const entry of entries ) {
+		const id = entry?.id ?? entry?._id ?? null;
+		if ( id ) ids.add(id);
+	}
+	for ( const id of collection.invalidDocumentIds ?? [] ) ids.add(id);
+	return ids;
+}
+
+function getLiveEmbeddedDocument(collection, id) {
+	return collection?.get?.(id) ?? collection?.get?.(id, { invalid: true }) ?? collection?.getInvalid?.(id) ?? null;
+}
+
+function unionIds(...sets) {
+	const out = new Set();
+	for ( const set of sets ) for ( const id of set ) out.add(id);
+	return out;
+}
+
+/**
+ * Every embedded ID the write must keep: the union of the source the migration read,
+ * the live collection, and the live collection's invalid documents.
+ * @param {object} candidate
+ * @returns {{items: Set<string>, effects: Set<string>, itemEffects: Map<string, Set<string>>}}
+ */
+function getExpectedEmbeddedIds(candidate) {
+	const before = candidate.beforeSource ?? {};
+	const doc = candidate.document;
+	const expected = { items: new Set(), effects: new Set(), itemEffects: new Map() };
+	expected.effects = unionIds(getSourceEntryIds(before.effects), getLiveCollectionIds(doc?.effects));
+	if ( candidate.documentType !== "Actor" ) return expected;
+	expected.items = unionIds(getSourceEntryIds(before.items), getLiveCollectionIds(doc?.items));
+	const beforeItems = new Map((Array.isArray(before.items) ? before.items : [])
+		.filter(item => item && (typeof item === "object"))
+		.map(item => [item._id, item]));
+	for ( const itemId of expected.items ) {
+		const liveItem = getLiveEmbeddedDocument(doc?.items, itemId);
+		const ids = unionIds(getSourceEntryIds(beforeItems.get(itemId)?.effects), getLiveCollectionIds(liveItem?.effects));
+		if ( ids.size ) expected.itemEffects.set(itemId, ids);
+	}
+	return expected;
+}
+
+function isDeclaredEmbeddedRemoval(candidate, key) {
+	const declared = candidate.allowedEmbeddedRemovals;
+	if ( !declared ) return false;
+	return (declared instanceof Set) ? declared.has(key) : Array.from(declared).includes(key);
+}
+
+const EMBEDDED_GUARD_COLLECTIONS = ["items", "effects"];
+
+/** The guard cannot establish the result of a write; the write is refused. */
+class EmbeddedGuardUnavailableError extends Error {
+	constructor(message) {
+		super(`validation unavailable: ${message}`);
+		this.name = "EmbeddedGuardUnavailableError";
+	}
+}
+
+function guardViolation(identity, collection, stage, reason, extra={}) {
+	return { ...identity, ...extra, collection, stage, before: extra.before ?? 1, after: extra.after ?? 0, reason };
+}
+
+/**
+ * Clone a write payload for verification. ForcedReplacement operators are rebuilt around a
+ * cloned value (foundry.utils.deepClone keeps operators by reference), so verification
+ * cannot modify the real payload.
+ * @param {*} value
+ * @returns {*}
+ */
+function cloneGuardPayload(value) {
+	if ( isForcedReplacement(value) ) return createForcedReplacement(cloneGuardPayload(unwrapForcedReplacement(value)));
+	if ( Array.isArray(value) ) return value.map(cloneGuardPayload);
+	if ( value && (typeof value === "object") ) {
+		const proto = Object.getPrototypeOf(value);
+		if ( (proto !== Object.prototype) && (proto !== null) ) return value; // ForcedDeletion carries no data
+		const out = {};
+		for ( const [key, entry] of Object.entries(value) ) out[key] = cloneGuardPayload(entry);
+		return out;
+	}
+	return value;
+}
+
+/** Whether a payload changes an embedded collection: `items`, `effects`, dotted or `-=` keys. */
+function payloadTouchesEmbedded(payload) {
+	if ( !payload || (typeof payload !== "object") ) return false;
+	return Object.keys(payload).some(key => EMBEDDED_GUARD_COLLECTIONS.includes(key.replace(/^-=/, "").split(".")[0]));
+}
+
+/**
+ * Embedded IDs the payload supplies itself (tombstones excluded). They must exist after
+ * the write as well.
+ * @param {object} payload
+ * @returns {{items: Set<string>, effects: Set<string>, itemEffects: Map<string, Set<string>>}}
+ */
+function getSuppliedEmbeddedIds(payload) {
+	const plain = unwrapForcedReplacementsDeep(payload) ?? {};
+	const supplied = { items: new Set(), effects: new Set(), itemEffects: new Map() };
+	for ( const key of EMBEDDED_GUARD_COLLECTIONS ) {
+		for ( const entry of (Array.isArray(plain[key]) ? plain[key] : []) ) {
+			if ( !entry?._id || entry._tombstone ) continue;
+			supplied[key].add(entry._id);
+			if ( key !== "items" ) continue;
+			const effectIds = getSourceEntryIds(entry.effects);
+			if ( effectIds.size ) supplied.itemEffects.set(entry._id, effectIds);
+		}
+	}
+	return supplied;
+}
+
+function mergeEmbeddedIdSets(...sets) {
+	const out = { items: new Set(), effects: new Set(), itemEffects: new Map() };
+	for ( const set of sets ) {
+		for ( const id of set.items ) out.items.add(id);
+		for ( const id of set.effects ) out.effects.add(id);
+		for ( const [itemId, ids] of set.itemEffects ) out.itemEffects.set(itemId, unionIds(out.itemEffects.get(itemId) ?? [], ids));
+	}
+	return out;
+}
+
+function collectMissingEmbeddedIds(candidate, expectedIds, resultEntries, key) {
+	const present = getSourceEntryIds(resultEntries);
+	const missing = [];
+	for ( const id of expectedIds ) {
+		if ( present.has(id) || isDeclaredEmbeddedRemoval(candidate, `${key}:${id}`) ) continue;
+		missing.push(id);
+	}
+	return missing;
+}
+
+/**
+ * Compare the expected embedded IDs against a source shaped like the document.
+ * @param {object} candidate
+ * @param {object} expected
+ * @param {object} result             Plain source, or a constructed clone (`toEntries` reads it).
+ * @param {object} identity
+ * @param {string} stage              "payload" or "validated-clone".
+ * @param {Function} toEntries        (container, key) => entry array or undefined.
+ * @returns {object[]}
+ */
+function collectEmbeddedPresenceViolations(candidate, expected, result, identity, stage, toEntries) {
+	const violations = [];
+	const report = (collection, expectedIds, entries, extra={}) => {
+		const missing = collectMissingEmbeddedIds(candidate, expectedIds, entries, extra.declaredPrefix ?? collection);
+		if ( !missing.length ) return;
+		violations.push({
+			...identity,
+			...extra,
+			collection,
+			stage,
+			before: expectedIds.size,
+			after: expectedIds.size - missing.length,
+			missing,
+			reason: (entries === undefined) ? "embedded collection omitted from payload" : "embedded documents missing"
+		});
+	};
+	if ( expected.items.size ) report("items", expected.items, toEntries(result, "items"));
+	if ( expected.effects.size ) report("effects", expected.effects, toEntries(result, "effects"));
+	const resultItems = toEntries(result, "items") ?? [];
+	for ( const [itemId, ids] of expected.itemEffects ) {
+		const item = resultItems.find(entry => (entry?._id ?? entry?.id) === itemId);
+		if ( !item ) continue;
+		report(`items.${itemId}.effects`, ids, toEntries(item, "effects"), {
+			itemId,
+			declaredPrefix: `items:${itemId}.effects`
+		});
+	}
+	return violations;
+}
+
+function plainEntries(container, key) {
+	const value = container?.[key];
+	return Array.isArray(value) ? value : undefined;
+}
+
+function documentEntries(container, key) {
+	const collection = container?.[key];
+	if ( !collection ) return undefined;
+	if ( Array.isArray(collection) ) return collection;
+	const entries = Array.isArray(collection.contents) ? collection.contents
+		: (typeof collection.values === "function" ? Array.from(collection.values()) : []);
+	const invalid = Array.from(collection.invalidDocumentIds ?? []).map(id => ({ _id: id, invalid: true }));
+	return [...entries, ...invalid];
+}
+
+function getIsolationContext(doc) {
+	const context = {};
+	if ( doc?.parent ) context.parent = doc.parent;
+	if ( doc?.pack ) context.pack = doc.pack;
+	return context;
+}
+
+function getIsolatingDocumentClass(documentType) {
+	const DocumentClass = globalThis.CONFIG?.[documentType]?.documentClass;
+	if ( typeof DocumentClass?.fromSource !== "function" ) {
+		throw new EmbeddedGuardUnavailableError(`no ${documentType} document class can build an isolated copy`);
+	}
+	return DocumentClass;
+}
+
+/**
+ * Validate a full-source payload by constructing an isolated document from a clone.
+ * Embedded documents that fail validation throw (`dropInvalidEmbedded: false`), so a
+ * payload that Foundry would accept by dropping a child is refused here.
+ * @returns {object}  The constructed clone.
+ * @throws {EmbeddedGuardUnavailableError}  When no document class can construct it.
+ */
+function constructValidatedClone(candidate, payload) {
+	const DocumentClass = getIsolatingDocumentClass(candidate.documentType);
+	return DocumentClass.fromSource(foundry.utils.deepClone(payload), {
+		strict: true,
+		dropInvalidEmbedded: false,
+		...getIsolationContext(candidate.document)
+	});
+}
+
+/** Invalid embedded documents of a document, as `items:<id>`, `effects:<id>`, `items:<id>.effects:<id>`. */
+function collectInvalidEmbeddedKeys(doc) {
+	const keys = new Set();
+	const add = (collection, prefix) => {
+		for ( const id of collection?.invalidDocumentIds ?? [] ) keys.add(`${prefix}:${id}`);
+	};
+	add(doc?.items, "items");
+	add(doc?.effects, "effects");
+	for ( const item of documentEntries(doc, "items") ?? [] ) {
+		if ( item?.invalid ) continue;
+		add(item?.effects, `items:${item?.id ?? item?._id}.effects`);
+	}
+	return keys;
+}
+
+function collectNewlyInvalidViolations(invalidBefore, doc, identity, stage) {
+	const added = [...collectInvalidEmbeddedKeys(doc)].filter(key => !invalidBefore.has(key));
+	if ( !added.length ) return [];
+	return [guardViolation(identity, "embedded", stage, "embedded documents invalid after the update", {
+		before: added.length,
+		missing: added
+	})];
+}
+
+/**
+ * Apply a recursive write to an isolated copy with Foundry's own updateSource. The copy is
+ * built from a clone of the source the migration read and receives a clone of the payload,
+ * so neither the live document nor the real payload is touched.
+ * @returns {{isolated: object, invalidBefore: Set<string>}}
+ * @throws {EmbeddedGuardUnavailableError}  When no isolated copy can be built or updated.
+ */
+function applyToIsolatedCopy(candidate, payload) {
+	const DocumentClass = getIsolatingDocumentClass(candidate.documentType);
+	const source = candidate.beforeSource ?? candidate.document?.toObject?.();
+	if ( !source || (typeof source !== "object") ) {
+		throw new EmbeddedGuardUnavailableError(`no ${candidate.documentType} source to build an isolated copy from`);
+	}
+	const isolated = DocumentClass.fromSource(foundry.utils.deepClone(source), {
+		strict: false,
+		...getIsolationContext(candidate.document)
+	});
+	if ( typeof isolated?.updateSource !== "function" ) {
+		throw new EmbeddedGuardUnavailableError(`the isolated ${candidate.documentType} copy cannot apply updates`);
+	}
+	const invalidBefore = collectInvalidEmbeddedKeys(isolated);
+	isolated.updateSource(cloneGuardPayload(payload), {
+		recursive: candidate.options?.recursive !== false,
+		dropInvalidEmbedded: false
+	});
+	return { isolated, invalidBefore };
+}
+
+function isolatedSource(doc) {
+	return doc?._source ?? doc?.toObject?.() ?? {};
+}
+
+function collectInvalidCloneViolations(clone, identity) {
+	const violations = [];
+	const check = (collection, path, extra={}) => {
+		const invalid = Array.from(collection?.invalidDocumentIds ?? []);
+		if ( invalid.length ) {
+			violations.push({ ...identity, ...extra, collection: path, stage: "validated-clone", before: invalid.length,
+				after: 0, missing: invalid, reason: "embedded documents invalid" });
+		}
+	};
+	check(clone?.items, "items");
+	check(clone?.effects, "effects");
+	for ( const item of documentEntries(clone, "items") ?? [] ) {
+		if ( item?.invalid ) continue;
+		check(item?.effects, `items.${item?.id ?? item?._id}.effects`, { itemId: item?.id ?? item?._id });
+	}
+	return violations;
+}
+
+/**
+ * Apply ActorDelta changes to an isolated ActorDelta built from a clone of the delta source
+ * and parented to the live token, the way ActorDelta#updateSource builds its temporary
+ * delta. The isolated delta builds its own synthetic actor, so the live delta, the live
+ * synthetic actor and the base actor are not updated. Without a base actor the client
+ * ActorDelta#updateSource does nothing, so the changes are applied with the common
+ * BaseActorDelta implementation. Linked tokens are refused: their synthetic actor is the
+ * live base actor.
+ * @returns {{isolated: object, invalidBefore: Set<string>}}
+ * @throws {EmbeddedGuardUnavailableError}
+ */
+function applyToIsolatedActorDelta(token, deltaSource, changes) {
+	if ( !token ) throw new EmbeddedGuardUnavailableError("the ActorDelta has no parent token");
+	if ( token.actorLink || token.isLinked ) {
+		throw new EmbeddedGuardUnavailableError("ActorDelta changes on a linked token are not verified");
+	}
+	const DeltaClass = globalThis.CONFIG?.ActorDelta?.documentClass;
+	if ( typeof DeltaClass?.fromSource !== "function" ) {
+		throw new EmbeddedGuardUnavailableError("no ActorDelta document class can build an isolated copy");
+	}
+	const isolated = DeltaClass.fromSource(foundry.utils.deepClone(deltaSource ?? {}), { strict: false, parent: token });
+	const synthetic = isolated?.syntheticActor ?? null;
+	if ( synthetic && ((synthetic === token.actor) || (synthetic === token.baseActor)) ) {
+		throw new EmbeddedGuardUnavailableError("the isolated ActorDelta resolved to a live actor");
+	}
+	const invalidBefore = collectInvalidEmbeddedKeys(synthetic);
+	const options = { recursive: true, dropInvalidEmbedded: false };
+	if ( synthetic && token.baseActor ) {
+		if ( typeof isolated.updateSource !== "function" ) {
+			throw new EmbeddedGuardUnavailableError("the isolated ActorDelta cannot apply updates");
+		}
+		isolated.updateSource(cloneGuardPayload(changes), options);
+	}
+	else {
+		const baseUpdate = globalThis.foundry?.documents?.BaseActorDelta?.prototype?.updateSource;
+		if ( typeof baseUpdate !== "function" ) {
+			throw new EmbeddedGuardUnavailableError("BaseActorDelta#updateSource is not available");
+		}
+		baseUpdate.call(isolated, cloneGuardPayload(changes), options);
+	}
+	return { isolated, invalidBefore };
+}
+
+/**
+ * Compare an ActorDelta before and after isolated changes.
+ *
+ * Every entry the delta held must remain; tombstones must stay tombstones; no new
+ * tombstone may appear; every entry the changes supply must exist (an update to an
+ * existing tombstone is ignored by Foundry and is not a loss); every effect of a managed
+ * or supplied item must remain. With a base actor, the isolated synthetic actor must still
+ * hold every item, actor effect and item effect the live synthetic actor has, so inherited
+ * documents survive too.
+ * @param {object} params
+ * @returns {object[]}
+ */
+function collectActorDeltaResultViolations({ candidate, deltaBefore, changes, isolated, invalidBefore, liveSynthetic,
+	identity, stage, declaredPrefix="" }) {
+	const violations = [];
+	const declared = key => isDeclaredEmbeddedRemoval(candidate, `${declaredPrefix}${key}`);
+	const result = isolatedSource(isolated);
+	const plainChanges = unwrapForcedReplacementsDeep(changes) ?? {};
+	for ( const key of EMBEDDED_GUARD_COLLECTIONS ) {
+		const beforeEntries = (Array.isArray(deltaBefore?.[key]) ? deltaBefore[key] : []).filter(entry => entry?._id);
+		const resultEntries = (Array.isArray(result?.[key]) ? result[key] : []).filter(entry => entry?._id);
+		const changeEntries = (Array.isArray(plainChanges[key]) ? plainChanges[key] : []).filter(entry => entry?._id);
+		const beforeById = new Map(beforeEntries.map(entry => [entry._id, entry]));
+		const resultById = new Map(resultEntries.map(entry => [entry._id, entry]));
+		const missing = new Set();
+		const tombstoned = [];
+		const revived = [];
+		for ( const entry of resultEntries ) {
+			if ( entry._tombstone && !beforeById.get(entry._id)?._tombstone && !declared(`${key}:${entry._id}`) ) {
+				tombstoned.push(entry._id);
+			}
+		}
+		for ( const entry of beforeEntries ) {
+			const after = resultById.get(entry._id);
+			if ( !after ) {
+				if ( !declared(`${key}:${entry._id}`) ) missing.add(entry._id);
+			}
+			else if ( entry._tombstone && !after._tombstone ) revived.push(entry._id);
+		}
+		for ( const entry of changeEntries ) {
+			if ( entry._tombstone || beforeById.get(entry._id)?._tombstone ) continue;
+			if ( !resultById.has(entry._id) && !declared(`${key}:${entry._id}`) ) missing.add(entry._id);
+		}
+		if ( missing.size ) {
+			violations.push(guardViolation(identity, key, stage, "ActorDelta embedded documents missing", {
+				before: beforeById.size, after: beforeById.size - missing.size, missing: [...missing]
+			}));
+		}
+		if ( tombstoned.length ) {
+			violations.push(guardViolation(identity, key, stage,
+				"new ActorDelta tombstone would delete inherited embedded documents",
+				{ before: tombstoned.length, missing: tombstoned }));
+		}
+		if ( revived.length ) {
+			violations.push(guardViolation(identity, key, stage, "ActorDelta tombstone removed",
+				{ before: revived.length, missing: revived }));
+		}
+		if ( key !== "items" ) continue;
+		const changeById = new Map(changeEntries.map(entry => [entry._id, entry]));
+		const itemIds = new Set([
+			...beforeEntries.filter(entry => !entry._tombstone).map(entry => entry._id),
+			...changeEntries.filter(entry => !entry._tombstone && !beforeById.get(entry._id)?._tombstone).map(entry => entry._id)
+		]);
+		for ( const itemId of itemIds ) {
+			const after = resultById.get(itemId);
+			if ( !after || after._tombstone ) continue;
+			const expectedIds = unionIds(getSourceEntryIds(beforeById.get(itemId)?.effects),
+				getSourceEntryIds(changeById.get(itemId)?.effects));
+			const present = getSourceEntryIds(after.effects);
+			const lost = [...expectedIds].filter(id => !present.has(id) && !declared(`items:${itemId}.effects:${id}`));
+			if ( lost.length ) {
+				violations.push(guardViolation(identity, `items.${itemId}.effects`, stage, "ActorDelta embedded documents missing", {
+					itemId, before: expectedIds.size, after: expectedIds.size - lost.length, missing: lost
+				}));
+			}
+		}
+	}
+	const synthetic = isolated?.syntheticActor ?? null;
+	if ( liveSynthetic && synthetic ) {
+		const expected = {
+			items: getLiveCollectionIds(liveSynthetic.items),
+			effects: getLiveCollectionIds(liveSynthetic.effects),
+			itemEffects: new Map()
+		};
+		for ( const itemId of expected.items ) {
+			const ids = getLiveCollectionIds(getLiveEmbeddedDocument(liveSynthetic.items, itemId)?.effects);
+			if ( ids.size ) expected.itemEffects.set(itemId, ids);
+		}
+		const scopedCandidate = declaredPrefix
+			? { ...candidate, allowedEmbeddedRemovals: Array.from(candidate.allowedEmbeddedRemovals ?? [])
+				.filter(key => key.startsWith(declaredPrefix)).map(key => key.slice(declaredPrefix.length)) }
+			: candidate;
+		violations.push(...collectEmbeddedPresenceViolations(scopedCandidate, expected, synthetic, identity,
+			`${stage}-synthetic-actor`, documentEntries));
+		violations.push(...collectNewlyInvalidViolations(invalidBefore, synthetic, identity, `${stage}-synthetic-actor`));
+	}
+	return violations;
+}
+
+/**
+ * Verify ActorDelta changes for a live token on an isolated delta. Errors are refusals.
+ * @returns {object[]}
+ */
+function verifyActorDeltaChanges({ candidate, token, deltaBefore, changes, identity, stage, declaredPrefix }) {
+	try {
+		const { isolated, invalidBefore } = applyToIsolatedActorDelta(token, deltaBefore, changes);
+		return collectActorDeltaResultViolations({
+			candidate, deltaBefore, changes, isolated, invalidBefore,
+			liveSynthetic: token.actor ?? null,
+			identity, stage, declaredPrefix
+		});
+	} catch(err) {
+		return [guardViolation(identity, "delta", stage, `ActorDelta changes failed verification: ${err?.message ?? err}`)];
+	}
+}
+
+/**
+ * Scene writes (world and compendium) carry token ActorDelta changes in `tokens[].delta`
+ * (or legacy `actorData`). Each token change that touches embedded Items or ActiveEffects
+ * is verified on an isolated ActorDelta for that token, as a token-pass ActorDelta write is.
+ * @returns {object[]}
+ */
+function collectSceneTokenDeltaViolations(candidate, payload, identity) {
+	const tokens = payload.tokens;
+	if ( tokens === undefined ) return [];
+	if ( !Array.isArray(tokens) ) {
+		return [guardViolation(identity, "tokens", "scene-token-delta", "Scene token collection replacement is not verified")];
+	}
+	const scene = candidate.document;
+	const beforeTokens = new Map((Array.isArray(candidate.beforeSource?.tokens) ? candidate.beforeSource.tokens : [])
+		.filter(token => token?._id).map(token => [token._id, token]));
+	const violations = [];
+	for ( const tokenChange of tokens ) {
+		if ( !tokenChange || (typeof tokenChange !== "object") ) continue;
+		const deltaKey = ("delta" in tokenChange) ? "delta" : (("actorData" in tokenChange) ? "actorData" : null);
+		if ( !deltaKey ) continue;
+		const tokenId = tokenChange._id ?? null;
+		const tokenIdentity = { ...identity, tokenId };
+		const changes = tokenChange[deltaKey];
+		if ( !changes || (typeof changes !== "object") || isForcedReplacement(changes) ) {
+			violations.push(guardViolation(tokenIdentity, deltaKey, "scene-token-delta",
+				"token ActorDelta removal or replacement is not verified"));
+			continue;
+		}
+		if ( !payloadTouchesEmbedded(changes) ) continue;
+		const token = scene?.tokens?.get?.(tokenId) ?? null;
+		if ( !token ) {
+			violations.push(guardViolation(tokenIdentity, deltaKey, "scene-token-delta", "token not found on the Scene"));
+			continue;
+		}
+		const deltaBefore = token.delta?.toObject?.() ?? beforeTokens.get(tokenId)?.[deltaKey] ?? {};
+		violations.push(...verifyActorDeltaChanges({
+			candidate, token, deltaBefore, changes,
+			identity: tokenIdentity,
+			stage: "scene-token-delta",
+			declaredPrefix: `tokens:${tokenId}.`
+		}));
+	}
+	return violations;
+}
+
+/**
+ * Collect embedded Item and ActiveEffect loss for a write candidate.
+ *
+ * Actor and Item writes: expected IDs come from the source the migration read, the live
+ * collection and its invalid documents (actor items, actor effects, each item's effects),
+ * plus every ID the payload supplies. A full-source (`recursive: false`) payload must list
+ * every expected ID (an omitted collection counts) and is constructed as an isolated clone
+ * with `strict: true, dropInvalidEmbedded: false`. A recursive payload that touches an
+ * embedded collection is applied with Foundry's updateSource to an isolated copy of the
+ * source; the copy must hold every expected ID and no newly invalid embedded document.
+ *
+ * ActorDelta writes and Scene token delta writes are applied to an isolated ActorDelta
+ * (see collectActorDeltaResultViolations).
+ *
+ * When the result cannot be established (no document class, no isolated copy, no update
+ * method), the write is refused. Removals are allowed only when the candidate declares
+ * them in `allowedEmbeddedRemovals` (`items:<id>`, `effects:<id>`, `items:<id>.effects:<id>`;
+ * Scene token deltas prefix `tokens:<tokenId>.`).
+ *
+ * Validation errors are returned as violations; nothing is thrown.
+ * @param {object} candidate
+ * @returns {object[]}
+ */
+function collectEmbeddedLossViolations(candidate) {
+	if ( !candidate ) return [];
+	const payload = candidate.writePayload ?? candidate.preparedUpdate;
+	if ( !payload || (typeof payload !== "object") ) return [];
+	const identity = getEmbeddedGuardIdentity(candidate);
+
+	if ( candidate.documentType === "ActorDelta" ) {
+		if ( !payloadTouchesEmbedded(payload) ) return [];
+		const doc = candidate.document;
+		return verifyActorDeltaChanges({
+			candidate,
+			token: doc?.parent ?? null,
+			deltaBefore: candidate.beforeSource ?? doc?.toObject?.() ?? {},
+			changes: payload,
+			identity,
+			stage: "isolated-delta"
+		});
+	}
+
+	if ( candidate.documentType === "Scene" ) return collectSceneTokenDeltaViolations(candidate, payload, identity);
+
+	if ( !EMBEDDED_GUARD_DOCUMENT_TYPES.includes(candidate.documentType) ) return [];
+	const fullSource = Boolean(candidate.persistSourceMigration) || (candidate.options?.recursive === false);
+	if ( !fullSource && !payloadTouchesEmbedded(payload) ) return [];
+
+	const expected = mergeEmbeddedIdSets(getExpectedEmbeddedIds(candidate), getSuppliedEmbeddedIds(payload));
+	const violations = [];
+	try {
+		if ( fullSource ) {
+			const result = unwrapForcedReplacementsDeep(payload);
+			violations.push(...collectEmbeddedPresenceViolations(candidate, expected, result, identity, "payload", plainEntries));
+			if ( violations.length ) return violations;
+			const clone = constructValidatedClone(candidate, result);
+			violations.push(...collectEmbeddedPresenceViolations(candidate, expected, clone, identity,
+				"validated-clone", documentEntries));
+			violations.push(...collectInvalidCloneViolations(clone, identity));
+		}
+		else {
+			const { isolated, invalidBefore } = applyToIsolatedCopy(candidate, payload);
+			violations.push(...collectEmbeddedPresenceViolations(candidate, expected, isolatedSource(isolated), identity,
+				"isolated-update", plainEntries));
+			violations.push(...collectNewlyInvalidViolations(invalidBefore, isolated, identity, "isolated-update"));
+		}
+	} catch(err) {
+		violations.push(guardViolation(identity, fullSource ? "source" : "changes", "validation",
+			`failed validation: ${err?.message ?? err}`));
+	}
+	return violations;
+}
+
 export function formatCollectionLossDiagnostic(v) {
-	return [
+	const parts = [
 		"SW5E migration collection-loss violation",
 		`type=${v.documentType}`,
 		`id=${v.documentId}`,
@@ -262,18 +871,39 @@ export function formatCollectionLossDiagnostic(v) {
 		`before=${v.before}`,
 		`after=${v.after}`,
 		`operation=${v.operation ?? v.caller ?? ""}`
-	].join(" ");
+	];
+	if ( v.stage ) parts.push(`stage=${v.stage}`);
+	if ( v.missing?.length ) parts.push(`missing=${v.missing.join(",")}`);
+	if ( v.reason ) parts.push(`reason=${String(v.reason).replace(/\s+/g, " ").slice(0, 500)}`);
+	return parts.join(" ");
 }
 
 /**
- * Refuse to write a candidate whose payload would wipe advancements or activities that
- * the live document still has. Records a document failure so the run cannot stamp clean.
+ * Refuse to write a candidate whose payload would lose advancements or activities the
+ * live document still has, or would lose or invalidate embedded Items or
+ * ActiveEffects. Records a document failure so the run cannot stamp clean. A guard
+ * error is a refusal too.
  * @param {object} run
  * @param {object} candidate
  * @returns {boolean}
  */
 export function isCollectionLossSafeCandidate(run, candidate) {
-	const violations = collectCandidateCollectionLossViolations(candidate);
+	let violations;
+	try {
+		violations = [
+			...collectCandidateCollectionLossViolations(candidate),
+			...collectEmbeddedLossViolations(candidate)
+		];
+	} catch(err) {
+		violations = [{
+			...getEmbeddedGuardIdentity(candidate),
+			collection: "guard",
+			stage: "guard",
+			before: 1,
+			after: 0,
+			reason: `embedded-loss guard error: ${err?.message ?? err}`
+		}];
+	}
 	if ( !violations.length ) return true;
 	if ( run?.summary ) run.summary.collectionLossSkips = Number(run.summary.collectionLossSkips ?? 0) + 1;
 	const err = new MigrationCollectionLossError(violations);
@@ -313,9 +943,65 @@ function applyDocumentMigrationTestHook(identity={}) {
 
 function applyCandidateMutationTestHook(candidate) {
 	const hook = globalThis.__SW5E_MIGRATION_TEST_HOOKS__;
-	if ( !candidate || hook?.forceArtworkClearForId !== candidate.documentId ) return;
-	candidate.preparedUpdate = foundry.utils.deepClone(candidate.preparedUpdate ?? {});
-	candidate.preparedUpdate.img = "";
+	if ( !candidate || !hook ) return;
+	if ( hook.forceArtworkClearForId === candidate.documentId ) {
+		candidate.preparedUpdate = foundry.utils.deepClone(candidate.preparedUpdate ?? {});
+		candidate.preparedUpdate.img = "";
+	}
+	if ( (hook.forceEmbedDropForId === candidate.documentId) || (hook.forceEmbedCorruptForId === candidate.documentId) ) {
+		applyEmbedFaultTestHook(candidate, hook.forceEmbedDropForId === candidate.documentId ? "drop" : "corrupt");
+	}
+}
+
+/**
+ * Test-only negative fixture for the embedded-loss guard: drop the first embedded
+ * document from the write payload, or remove a required field from it (the shape of
+ * the original partial-effect defect). The guard must refuse the write.
+ * @param {object} candidate
+ * @param {"drop"|"corrupt"} fault
+ */
+function applyEmbedFaultTestHook(candidate, fault) {
+	const payload = foundry.utils.deepClone(candidate.writePayload ?? candidate.preparedUpdate ?? {});
+	if ( (candidate.documentType === "Scene") || (candidate.documentType === "ActorDelta") ) {
+		const deltas = (candidate.documentType === "Scene")
+			? (Array.isArray(payload.tokens) ? payload.tokens : []).map(token => token?.delta ?? token?.actorData)
+			: [payload];
+		deltas.some(delta => applyDeltaEmbedFaultTestHook(delta, fault));
+		candidate.writePayload = payload;
+		return;
+	}
+	const items = Array.isArray(payload.items) ? payload.items : [];
+	const effects = Array.isArray(payload.effects) ? payload.effects : [];
+	if ( fault === "drop" ) {
+		if ( items.length ) items.shift();
+		else if ( effects.length ) effects.shift();
+	} else {
+		const itemWithEffect = items.find(item => Array.isArray(item?.effects) && item.effects.length);
+		if ( itemWithEffect ) delete itemWithEffect.effects[0].name;
+		else if ( effects.length ) delete effects[0].name;
+		else if ( items.length ) delete items[0].name;
+	}
+	candidate.writePayload = payload;
+	candidate.preparedUpdate = payload;
+}
+
+/**
+ * Test-only ActorDelta fault for a recursive delta write: "drop" turns the first managed
+ * item into a new tombstone (deleting it); "corrupt" adds an item without a name, which
+ * Foundry 14.371 drops during the update.
+ * @returns {boolean}  Whether a fault was applied.
+ */
+function applyDeltaEmbedFaultTestHook(delta, fault) {
+	if ( !delta || (typeof delta !== "object") ) return false;
+	if ( fault === "corrupt" ) {
+		delta.items = [...(Array.isArray(delta.items) ? delta.items : []), { _id: "sw5eGuardFault01", type: "loot" }];
+		return true;
+	}
+	const item = (Array.isArray(delta.items) ? delta.items : []).find(entry => entry?._id && !entry._tombstone);
+	if ( !item ) return false;
+	for ( const key of Object.keys(item) ) if ( key !== "_id" ) delete item[key];
+	item._tombstone = true;
+	return true;
 }
 
 /**
@@ -415,8 +1101,8 @@ function tryBuildCandidate(run, builder) {
 }
 
 async function writeCandidate(run, candidate) {
-	if ( !isCollectionLossSafeCandidate(run, candidate) ) return;
 	try {
+		if ( !isCollectionLossSafeCandidate(run, candidate) ) return;
 		const hook = globalThis.__SW5E_MIGRATION_TEST_HOOKS__;
 		if ( hook?.failUpdateDocumentId && hook.failUpdateDocumentId === candidate.documentId ) {
 			const err = hook.error instanceof Error
@@ -1691,10 +2377,7 @@ export const migrateActorData = function(actor, migrationData, flags={}, { actor
 	// Migrate embedded effects
 	if ( workingActor.effects ) {
 		const effects = migrateEffects(workingActor, migrationData);
-		if ( effects.length > 0 ) {
-			updateData.effects = effects;
-			applyEmbeddedUpdates(workingActor.effects, effects);
-		}
+		if ( effects.length > 0 ) updateData.effects = effects;
 	}
 	applyUpdateData(workingActor, updateData);
 
@@ -1711,7 +2394,7 @@ export const migrateActorData = function(actor, migrationData, flags={}, { actor
 
 	const items = workingActor.items.reduce((arr, i) => {
 		// Migrate the Owned Item
-		const itemData = i instanceof CONFIG.Item.documentClass ? getExpandedMigrationSource(i) : i;
+		let itemData = i instanceof CONFIG.Item.documentClass ? getExpandedMigrationSource(i) : i;
 		const itemFlags = { persistSourceMigration: false };
 		let itemUpdate = migrateItemData(itemData, migrationData, itemFlags, {
 			...actorContext,
@@ -1722,7 +2405,11 @@ export const migrateActorData = function(actor, migrationData, flags={}, { actor
 			documentName: itemData?.name ?? null,
 			parentDocumentId: actorContext.actorId
 		});
-		applyUpdateData(itemData, itemUpdate);
+		// A full-source result is the complete migrated item: it replaces the old
+		// source, so fields the migration removed stay removed. A partial result is
+		// merged, embedded effects by _id.
+		if ( itemFlags.persistSourceMigration ) itemData = foundry.utils.deepClone(itemUpdate);
+		else applyUpdateData(itemData, itemUpdate);
 
 		// Update the Owned Item
 		if ( itemFlags.persistSourceMigration ) requiresFullSourceMigration = true;
@@ -1730,7 +2417,7 @@ export const migrateActorData = function(actor, migrationData, flags={}, { actor
 			arr.push({ ...itemUpdate, _id: itemData._id });
 		}
 
-		// Keep workingActor.items aligned when itemData is a clone from a Document.
+		// Keep workingActor.items aligned when itemData is a clone or a replacement.
 		if ( itemData !== i && Array.isArray(workingActor.items) ) {
 			const idx = workingActor.items.findIndex(entry => (entry?._id ?? entry) === itemData._id);
 			if ( idx >= 0 ) workingActor.items[idx] = itemData;
@@ -1792,10 +2479,7 @@ export function migrateItemData(item, migrationData, flags={}, context={}) {
 	// Migrate embedded effects
 	if ( workingItem.effects ) {
 		const effects = migrateEffects(workingItem, migrationData);
-		if ( effects.length > 0 ) {
-			updateData.effects = effects;
-			applyEmbeddedUpdates(workingItem.effects, effects);
-		}
+		if ( effects.length > 0 ) updateData.effects = effects;
 	}
 
 	if ( requiresFullSourceMigration ) {
@@ -2020,25 +2704,74 @@ function getInvalidDocumentSource(collection, id, legacyKey) {
 	return legacy ? foundry.utils.deepClone(legacy) : null;
 }
 
-function applyUpdateData(target, updateData) {
+/**
+ * Embedded collection keys merged by `_id` when an update is applied to a working
+ * source. Item sources nest their own `effects`; ActiveEffect sources nest none.
+ */
+const EMBEDDED_UPDATE_KEYS = {
+	root: ["items", "effects"],
+	items: ["effects"],
+	effects: []
+};
+
+/**
+ * Apply migration update data to an in-memory working source.
+ *
+ * `mergeObject` replaces arrays wholesale. A migration update for an embedded
+ * collection is a list of partial entries (`[{ _id, img }]`), so a plain merge
+ * would replace complete embedded documents with those partials. Embedded keys
+ * are merged by `_id` instead: matched entries receive their partial update,
+ * unmatched entries are appended, and entries without an update are kept as
+ * they are. A ForcedReplacement for an embedded key still replaces the whole
+ * collection. Every other array, such as `system.advancement`, keeps its
+ * replace semantics. Deletion keys (`-=key`) are handled as before.
+ * @param {object} target                 The working source, mutated in place.
+ * @param {object} updateData             Migration update data.
+ * @param {string[]} [embeddedKeys]       Embedded keys merged by `_id` at this level.
+ */
+export function applyUpdateData(target, updateData, embeddedKeys=EMBEDDED_UPDATE_KEYS.root) {
 	if ( foundry.utils.isEmpty(updateData) ) return;
-	const plainUpdate = unwrapForcedReplacementsDeep(updateData);
-	foundry.utils.mergeObject(target, foundry.utils.expandObject(plainUpdate), { inplace: true });
+	const rest = {};
+	const embedded = [];
+	for ( const [key, value] of Object.entries(updateData) ) {
+		// A ForcedReplacement (Foundry's Proxy forwards array methods) replaces the collection.
+		if ( embeddedKeys.includes(key) && !isForcedReplacement(value) && Array.isArray(value) && Array.isArray(target?.[key])
+			&& target[key].every(entry => entry && (typeof entry === "object")) ) {
+			embedded.push([key, value]);
+		}
+		else rest[key] = value;
+	}
+	if ( !foundry.utils.isEmpty(rest) ) {
+		const plainUpdate = unwrapForcedReplacementsDeep(rest);
+		foundry.utils.mergeObject(target, foundry.utils.expandObject(plainUpdate), { inplace: true });
+	}
+	for ( const [key, entries] of embedded ) mergeEmbeddedEntries(target[key], entries, EMBEDDED_UPDATE_KEYS[key] ?? []);
+}
+
+/**
+ * Merge partial embedded entries into a working embedded array by `_id`.
+ * An existing ActorDelta tombstone stays a tombstone.
+ * @param {object[]} collection
+ * @param {object[]} entries
+ * @param {string[]} nestedKeys
+ */
+function mergeEmbeddedEntries(collection, entries, nestedKeys) {
+	for ( const entry of entries ) {
+		if ( !entry || (typeof entry !== "object") ) continue;
+		const existing = entry._id ? collection.find(candidate => candidate._id === entry._id) : null;
+		if ( !existing ) {
+			collection.push(unwrapForcedReplacementsDeep(entry));
+			continue;
+		}
+		if ( existing._tombstone ) continue;
+		applyUpdateData(existing, entry, nestedKeys);
+	}
 }
 
 function applyUpdateToClone(source, updateData) {
 	const clone = foundry.utils.deepClone(source);
 	applyUpdateData(clone, updateData);
 	return clone;
-}
-
-function applyEmbeddedUpdates(collection, updates=[]) {
-	if ( !Array.isArray(collection) || !updates.length ) return;
-	const updatesById = new Map(updates.map(update => [update._id, update]));
-	for ( const entry of collection ) {
-		const update = updatesById.get(entry._id);
-		if ( update ) applyUpdateData(entry, update);
-	}
 }
 
 function sourcesDiffer(left, right) {

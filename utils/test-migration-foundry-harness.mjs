@@ -83,6 +83,269 @@ class ForcedReplacement {
 	}
 }
 
+/* -------------------------------------------- */
+/*  Validating document mocks                   */
+/* -------------------------------------------- */
+
+/**
+ * Validation state for the mock document classes. The default rule mirrors the
+ * Foundry schema requirement the migration defect broke: embedded Items and
+ * ActiveEffects need an `_id` and a non-empty `name`. Tests can replace it.
+ */
+const mockValidation = { validator: null, calls: [] };
+
+function defaultMockValidator(documentName, entry) {
+	if ( entry?._tombstone ) return null;
+	if ( !entry?._id ) return `${documentName}._id: may not be undefined`;
+	if ( (typeof entry.name !== "string") || !entry.name ) return `${documentName}.name: may not be undefined`;
+	return null;
+}
+
+/** Replace the embedded-document validator: (documentName, entry) => error string or null. */
+export function setMockValidator(fn) {
+	mockValidation.validator = fn;
+}
+
+/** Calls made to the mock validation APIs: { api, documentName, options }. */
+export function getMockValidationCalls() {
+	return mockValidation.calls;
+}
+
+const MOCK_EMBEDDED = {
+	Actor: { items: "Item", effects: "ActiveEffect" },
+	ActorDelta: { items: "Item", effects: "ActiveEffect" },
+	Item: { effects: "ActiveEffect" },
+	ActiveEffect: {}
+};
+
+function unwrapMockOperator(value) {
+	const Operator = globalThis.foundry?.data?.operators?.ForcedReplacement ?? ForcedReplacement;
+	if ( value && (typeof value === "object") && (value instanceof Operator) ) return { replace: true, value: Operator.get(value) };
+	return { replace: false, value };
+}
+
+/** Invalid embedded entries of a source, by collection; nested item effects use `items.<id>.effects`. */
+function findInvalidEmbedded(documentName, source) {
+	const validate = mockValidation.validator ?? defaultMockValidator;
+	const invalid = [];
+	for ( const [key, childName] of Object.entries(MOCK_EMBEDDED[documentName] ?? {}) ) {
+		for ( const entry of source?.[key] ?? [] ) {
+			const error = validate(childName, entry);
+			if ( error ) { invalid.push({ key, id: entry?._id, error }); continue; }
+			if ( entry?._tombstone ) continue;
+			for ( const nested of findInvalidEmbedded(childName, entry) ) {
+				invalid.push({ key: `${key}.${entry._id}.${nested.key}`, id: nested.id, error: nested.error, parentId: entry._id });
+			}
+		}
+	}
+	return invalid;
+}
+
+/** Recursive embedded merge by _id, as Foundry 14 EmbeddedCollectionField#_updateDiff does. */
+function mergeMockEmbedded(documentName, current=[], changes=[], { delta=false }={}) {
+	const out = structuredClone(current);
+	for ( const change of changes ) {
+		if ( !change || (typeof change !== "object") ) continue;
+		const index = out.findIndex(entry => entry?._id === change._id);
+		const existing = index >= 0 ? out[index] : null;
+		if ( delta && existing?._tombstone ) continue;                    // tombstones ignore ordinary updates
+		if ( delta && change._tombstone ) {                                // a new tombstone replaces the entry
+			if ( index >= 0 ) out.splice(index, 1);
+			out.push(structuredClone(change));
+			continue;
+		}
+		if ( !existing ) { out.push(applyMockChanges(documentName, {}, change, { recursive: true })); continue; }
+		out[index] = applyMockChanges(documentName, existing, change, { recursive: true });
+	}
+	return out;
+}
+
+function applyMockChanges(documentName, source, changes, { recursive=true, delta=false }={}) {
+	const next = structuredClone(source ?? {});
+	const embedded = MOCK_EMBEDDED[documentName] ?? {};
+	for ( const [key, raw] of Object.entries(changes ?? {}) ) {
+		const { replace, value } = unwrapMockOperator(raw);
+		if ( !recursive || replace ) { next[key] = structuredClone(value); continue; }
+		if ( key in embedded ) {
+			next[key] = mergeMockEmbedded(embedded[key], next[key] ?? [], value ?? [], { delta });
+			continue;
+		}
+		if ( value && (typeof value === "object") && !Array.isArray(value) && next[key] && (typeof next[key] === "object") ) {
+			next[key] = applyMockChanges("Object", next[key], value, { recursive: true });
+		}
+		else next[key] = structuredClone(value);
+	}
+	return next;
+}
+
+/** The array for a findInvalidEmbedded key: `items`, `effects` or `items.<id>.effects`. */
+function locateMockCollection(source, key) {
+	const [root, parentId, child] = key.split(".");
+	if ( !child ) return Array.isArray(source?.[root]) ? source[root] : undefined;
+	const parent = (source?.[root] ?? []).find(entry => entry?._id === parentId);
+	return Array.isArray(parent?.[child]) ? parent[child] : undefined;
+}
+
+function mockDocumentCollection(documentName, entries, invalidIds) {
+	const docs = entries.filter(entry => !invalidIds.has(entry?._id) && !entry?._tombstone)
+		.map(entry => ({ ...structuredClone(entry), id: entry._id, ...mockChildCollections(documentName, entry) }));
+	return {
+		contents: docs,
+		invalidDocumentIds: new Set(invalidIds),
+		get(id) { return docs.find(doc => doc.id === id); },
+		get size() { return docs.length; }
+	};
+}
+
+function mockChildCollections(documentName, source, invalid=findInvalidEmbedded(documentName, source)) {
+	const out = {};
+	for ( const [key, childName] of Object.entries(MOCK_EMBEDDED[documentName] ?? {}) ) {
+		const ids = new Set(invalid.filter(row => row.key === key).map(row => row.id));
+		out[key] = mockDocumentCollection(childName, Array.isArray(source?.[key]) ? source[key] : [], ids);
+	}
+	return out;
+}
+
+/**
+ * A validating stand-in for a Foundry 14 Document class. `fromSource` with
+ * `{strict: true, dropInvalidEmbedded: false}` throws on an invalid embedded
+ * document; otherwise invalid children are kept in source and listed in
+ * `invalidDocumentIds`. `updateSource` merges embedded collections by `_id` and
+ * throws when the result holds an invalid embedded document.
+ */
+function createMockDocumentClass(documentName) {
+	return class MockDocument {
+		static documentName = documentName;
+
+		static fromSource(source, options={}) {
+			mockValidation.calls.push({ api: "fromSource", documentName, options: { ...options } });
+			return new this(source, options);
+		}
+
+		constructor(source={}, options={}) {
+			const strict = options.strict === true;
+			const dropInvalidEmbedded = options.dropInvalidEmbedded ?? !strict;
+			const invalid = findInvalidEmbedded(documentName, source);
+			if ( invalid.length && !dropInvalidEmbedded ) {
+				throw new Error(`[${documentName}] validation errors: ${invalid.map(row => `${row.key}.${row.id}: ${row.error}`).join("; ")}`);
+			}
+			this.parent = options.parent ?? null;
+			this._source = source;
+			Object.assign(this, mockChildCollections(documentName, source, invalid));
+		}
+
+		toObject() {
+			return structuredClone(this._source);
+		}
+
+		updateSource(changes={}, options={}) {
+			mockValidation.calls.push({ api: "updateSource", documentName, options: { ...options } });
+			const next = applyMockChanges(documentName, this._source, changes, {
+				recursive: options.recursive !== false,
+				delta: documentName === "ActorDelta"
+			});
+			// As observed on Foundry 14.371 with dropInvalidEmbedded false: a recursive update
+			// silently drops a new embedded document that fails validation and ignores an
+			// invalid change to an existing one. Untouched invalid siblings stay as they are.
+			const rowKey = row => `${row.key}:${row.id}`;
+			const invalidBefore = new Set(findInvalidEmbedded(documentName, this._source).map(rowKey));
+			for ( const row of findInvalidEmbedded(documentName, next) ) {
+				if ( invalidBefore.has(rowKey(row)) ) continue;
+				const collection = locateMockCollection(next, row.key);
+				const index = collection?.findIndex(entry => entry?._id === row.id) ?? -1;
+				if ( index < 0 ) continue;
+				const previous = locateMockCollection(this._source, row.key)?.find(entry => entry?._id === row.id);
+				if ( previous ) collection[index] = structuredClone(previous);
+				else collection.splice(index, 1);
+			}
+			this._source = next;
+			Object.assign(this, mockChildCollections(documentName, next));
+			return changes;
+		}
+	};
+}
+
+/** BaseActorDelta: plain delta updates with tombstone semantics, no synthetic actor. */
+const MockBaseActorDelta = createMockDocumentClass("ActorDelta");
+
+/** BaseActorDelta.applyDelta: delta entries (minus tombstones) plus base entries the delta does not list. */
+function applyMockDelta(deltaSource, baseActor) {
+	const actorData = baseActor.toObject();
+	const delta = structuredClone(deltaSource ?? {});
+	delete delta._id;
+	for ( const key of ["items", "effects"] ) {
+		const deltaEntries = Array.isArray(delta[key]) ? delta[key] : [];
+		const deltaIds = new Set(deltaEntries.map(entry => entry?._id));
+		actorData[key] = [
+			...deltaEntries.filter(entry => !entry?._tombstone),
+			...(actorData[key] ?? []).filter(entry => !deltaIds.has(entry?._id))
+		];
+		delete delta[key];
+	}
+	mergeObject(actorData, delta, { inplace: true });
+	return actorData;
+}
+
+/**
+ * Client ActorDelta stand-in: builds its own synthetic actor from the parent token's base
+ * actor (the base actor itself for linked tokens, as Foundry does). Without a base actor,
+ * updateSource does nothing, as ActorDelta#updateSource does in Foundry 14.
+ */
+class MockActorDelta extends MockBaseActorDelta {
+	constructor(source={}, options={}) {
+		super(source, options);
+		this.syntheticActor = this.#buildSynthetic();
+	}
+
+	#buildSynthetic() {
+		const base = this.parent?.baseActor ?? null;
+		if ( !base ) return null;
+		if ( this.parent.actorLink ) return base;
+		return new globalThis.CONFIG.Actor.documentClass(applyMockDelta(this._source, base), {
+			strict: true, dropInvalidEmbedded: true, parent: this.parent
+		});
+	}
+
+	updateSource(changes={}, options={}) {
+		if ( !this.syntheticActor || !this.parent?.baseActor ) return {};
+		const diff = super.updateSource(changes, options);
+		this.syntheticActor = this.#buildSynthetic();
+		return diff;
+	}
+}
+
+/** A validating stand-in for TokenDocument: `delta` changes use ActorDelta semantics. */
+class MockTokenDocument {
+	static documentName = "Token";
+
+	constructor(source={}, options={}) {
+		mockValidation.calls.push({ api: "Token", documentName: "Token", options: { ...options } });
+		this.parent = options.parent ?? null;
+		this._source = source;
+	}
+
+	toObject() {
+		return structuredClone(this._source);
+	}
+
+	updateSource(changes={}, options={}) {
+		mockValidation.calls.push({ api: "updateSource", documentName: "Token", options: { ...options } });
+		const next = structuredClone(this._source);
+		for ( const [key, value] of Object.entries(changes) ) {
+			if ( (key === "delta") && value && (typeof value === "object") ) {
+				next.delta = applyMockChanges("ActorDelta", next.delta ?? {}, value, { recursive: true, delta: true });
+			}
+			else next[key] = structuredClone(value);
+		}
+		const invalid = findInvalidEmbedded("ActorDelta", next.delta ?? {});
+		if ( invalid.length ) {
+			throw new Error(`[Token] delta validation errors: ${invalid.map(row => `${row.key}.${row.id}: ${row.error}`).join("; ")}`);
+		}
+		this._source = next;
+		return changes;
+	}
+}
+
 function createEmbeddedCollection(parent, embeddedName, entries=[]) {
 	const byId = new Map(entries.map(entry => [entry._id ?? entry.id, structuredClone(entry)]));
 	return {
@@ -376,13 +639,18 @@ export function installMigrationTestHarness({
 		data: {
 			operators: { ForcedReplacement }
 		},
-		abstract: { DataModel: class DataModel {} }
+		abstract: { DataModel: class DataModel {} },
+		documents: { BaseActorDelta: MockBaseActorDelta }
 	};
 	globalThis._replace = ForcedReplacement.create;
+	mockValidation.validator = null;
+	mockValidation.calls = [];
 	globalThis.CONFIG = {
-		Item: { documentClass: class Item {} },
-		Actor: { documentClass: class Actor {} },
-		ActiveEffect: { documentClass: class ActiveEffect {} }
+		Item: { documentClass: createMockDocumentClass("Item") },
+		Actor: { documentClass: createMockDocumentClass("Actor") },
+		ActiveEffect: { documentClass: createMockDocumentClass("ActiveEffect") },
+		ActorDelta: { documentClass: MockActorDelta },
+		Token: { documentClass: MockTokenDocument }
 	};
 	globalThis.__SW5E_MIGRATION_TEST_HOOKS__ = {};
 	return { game, notifications, settingsStore, module };
@@ -394,4 +662,6 @@ export function resetMigrationTestHarness() {
 	delete globalThis.foundry;
 	delete globalThis.CONFIG;
 	delete globalThis.__SW5E_MIGRATION_TEST_HOOKS__;
+	mockValidation.validator = null;
+	mockValidation.calls = [];
 }
