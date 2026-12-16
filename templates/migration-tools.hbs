@@ -1,6 +1,18 @@
 <section class="sw5e-migration-tools">
   <p>Installed module: {{moduleVersion}} · World migration: {{worldVersion}} · Required: {{requiredVersion}}</p>
   <p>Migration needed: {{needsMigration}} · Last run: {{lastState}}</p>
+  {{#if hasLastRun}}
+  <p><strong>{{localize "MIGRATION.sw5eToolsLastRunDetails"}}</strong></p>
+  {{#if lastRunRows.length}}
+  <ul class="sw5e-migration-causes">
+    {{#each lastRunRows}}
+    <li>{{label}}: {{documentType}} {{documentName}} ({{documentId}}) · {{classification}}{{#if reason}} · {{reason}}{{/if}}{{#if completedSteps}} · {{localize "MIGRATION.sw5eToolsCompletedSteps"}}: {{completedSteps}}{{/if}}</li>
+    {{/each}}
+  </ul>
+  {{else}}
+  <p>{{localize "MIGRATION.sw5eToolsNoCauses"}}</p>
+  {{/if}}
+  {{/if}}
   <pre style="white-space: pre-wrap; max-height: 220px; overflow: auto;">{{report}}</pre>
   <div class="form-group">
     <button type="button" data-action="analyze"><i class="fas fa-search"></i> Analyze World</button>

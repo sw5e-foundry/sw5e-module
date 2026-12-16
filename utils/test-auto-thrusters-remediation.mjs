@@ -303,7 +303,7 @@ await checkAsync("migrateWorld with placeholder version remediates via document 
 	assert.equal(actor.effects.has("9hTss8Gebtw4efXl"), false);
 });
 
-await checkAsync("migrateWorld reports completed-with-errors when remediation is ambiguous", async () => {
+await checkAsync("migrateWorld completes and reports needs review when remediation is ambiguous", async () => {
 	resetMigrationTestHarness();
 	const broken = baseActor();
 	broken.items[0].effects = [];
@@ -316,9 +316,12 @@ await checkAsync("migrateWorld reports completed-with-errors when remediation is
 
 	await migrateWorld();
 	const run = getLastMigrationRun();
+	// PLAN-02 C1: data that doesn't match the known defect is left untouched and reported;
+	// it does not hold back completion.
 	assert.equal(run.summary.autoThrusters.ambiguous >= 1, true);
-	assert.equal(run.summary.completionState, "completed-with-errors");
-	assert.equal(notifications.some(n => n.type === "warn"), true);
+	assert.equal(run.summary.autoThrusters.needsReview >= 1, true);
+	assert.equal(run.summary.completionState, "completed");
+	assert.equal(notifications.some(n => n.type === "warn" && String(n.message).includes("need review")), true);
 	assert.equal(notifications.some(n => n.type === "info" && String(n.message).includes("completed successfully")), false);
 });
 

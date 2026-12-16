@@ -1,6 +1,7 @@
 import { getModule, getModulePath, getModuleSettingValue } from "./module-support.mjs";
 import { analyzeLegacyItemPacks, formatLegacyPackReport } from "./legacy-pack-preflight.mjs";
 import { getActiveMigrationRun, getLastMigrationRun, migrateWorld, needsMigration } from "./migration.mjs";
+import { collectMigrationCauseRows } from "./migration-identity.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -27,7 +28,16 @@ export class MigrationTools extends HandlebarsApplicationMixin(ApplicationV2) {
 
 	async _prepareContext() {
 		const busy = Boolean(getActiveMigrationRun());
+		const lastRun = getLastMigrationRun();
+		const rows = lastRun ? collectMigrationCauseRows(lastRun) : null;
+		const label = key => game.i18n.localize(key);
+		const lastRunRows = rows ? [
+			...rows.failed.map(row => ({ ...row, label: label("MIGRATION.sw5eToolsRowFailed") })),
+			...rows.needsReview.map(row => ({ ...row, label: label("MIGRATION.sw5eToolsRowNeedsReview") }))
+		].map(row => ({ ...row, completedSteps: row.completedSteps?.join(", ") ?? "" })) : [];
 		return {
+			lastRunRows,
+			hasLastRun: Boolean(lastRun),
 			moduleVersion: getModule()?.version ?? "unknown",
 			worldVersion: getModuleSettingValue("moduleMigrationVersion", "") || "never",
 			requiredVersion: getModule()?.flags?.needsMigrationVersion ?? "unknown",

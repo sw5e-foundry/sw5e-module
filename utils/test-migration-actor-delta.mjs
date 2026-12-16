@@ -404,6 +404,193 @@ await checkAsync("a later write failure leaves the stamp unchanged and retry doe
 	assert.equal(quiet.writes.filter(write => write.id).length, 0);
 });
 
+/* -------------------------------------------- */
+/*  PLAN-02 V1 residual: ActorDelta convergence  */
+/* -------------------------------------------- */
+
+/** Foundry 14.371 common/data/operators.mjs ForcedDeletion: a value-less DataFieldOperator. */
+class NativeForcedDeletion { constructor() {} }
+
+function withDeletionOperator(fn, operator=NativeForcedDeletion) {
+	const previous = globalThis.foundry;
+	globalThis.foundry = { ...(previous ?? {}), data: { ...(previous?.data ?? {}), operators: { ForcedDeletion: operator } } };
+	if ( !operator ) delete globalThis.foundry.data.operators.ForcedDeletion;
+	try { return fn(); } finally { globalThis.foundry = previous; }
+}
+
+/** Apply a delta write the way a recursive update does: merge, honouring ForcedDeletion. */
+function applyRecursive(target, payload) {
+	const out = structuredClone(target);
+	const visit = (node, patch) => {
+		for ( const [key, value] of Object.entries(patch) ) {
+			if ( value instanceof NativeForcedDeletion ) { delete node[key]; continue; }
+			if ( value && typeof value === "object" && !Array.isArray(value) && node[key] && typeof node[key] === "object" && !Array.isArray(node[key]) ) {
+				visit(node[key], value);
+			} else node[key] = structuredClone(value);
+		}
+	};
+	for ( const key of Object.keys(payload) ) {
+		if ( ["items", "effects"].includes(key) ) {
+			out[key] ??= [];
+			for ( const entry of payload[key] ) {
+				const existing = out[key].find(candidate => candidate._id === entry._id);
+				if ( existing ) visit(existing, entry);
+				else out[key].push(structuredClone(entry));
+			}
+		} else if ( payload[key] && typeof payload[key] === "object" ) {
+			out[key] ??= {};
+			visit(out[key], payload[key]);
+		} else out[key] = payload[key];
+	}
+	return out;
+}
+
+function reversedKeys(value) {
+	if ( Array.isArray(value) ) return value.map(reversedKeys);
+	if ( !value || typeof value !== "object" ) return value;
+	return Object.fromEntries(Object.keys(value).reverse().map(key => [key, reversedKeys(value[key])]));
+}
+
+check("a delta field the system migrates on load is preserved without a write", () => {
+	const base = baseActor();
+	base.type = "npc";
+	base.system.resources = { legact: { max: 3, spent: 0 } };
+	base.system.attributes.movement = { speeds: { walk: 30 } };
+	// dnd5e 6.x reads these old keys through migrateData every time it builds the synthetic actor.
+	// The live hp override sits next to them, as in the One Shots token deltas.
+	const delta = { system: { resources: { legact: { value: 2 } }, attributes: { hp: { value: 12 }, movement: { walk: 80 } } } };
+	const synthetic = structuredClone(base);
+	synthetic.system.resources.legact.spent = 1;
+	synthetic.system.attributes.hp.value = 12;
+	synthetic.system.attributes.movement.speeds.walk = 80;
+	const split = buildUnlinkedTokenDeltaWrite({
+		deltaSource: delta,
+		syntheticSource: synthetic,
+		migratedSynthetic: structuredClone(synthetic),
+		baseSource: base
+	});
+	assert.equal(split, null, "the stored override is kept, not rewritten without its old key");
+	assert.equal(delta.system.attributes.movement.walk, 80);
+});
+
+check("empty objects stored in a delta are preserved without a write", () => {
+	const base = baseActor();
+	const delta = {
+		flags: {},
+		items: [{
+			_id: "gun", name: "Gun", type: "weapon", flags: {},
+			system: { quantity: 3, advancement: {}, activities: { a1: { _id: "a1", type: "attack", flags: {} } } }
+		}]
+	};
+	// project() shares the delta's entry objects, so take a copy before shaping the synthetic actor.
+	const synthetic = structuredClone(project(base, delta));
+	const gun = synthetic.items.find(item => item._id === "gun");
+	delete gun.flags;
+	delete gun.system.advancement;
+	delete gun.system.activities.a1.flags;
+	const split = buildUnlinkedTokenDeltaWrite({
+		deltaSource: delta,
+		syntheticSource: synthetic,
+		migratedSynthetic: structuredClone(synthetic),
+		baseSource: base
+	});
+	assert.equal(split, null);
+});
+
+check("a key-order-only difference is not a write", () => {
+	const base = baseActor();
+	const delta = {
+		system: { attributes: { hp: { value: 12, temp: 0 } } },
+		items: [{ _id: "gun", name: "Gun", type: "weapon", system: { quantity: 3, damage: { parts: [{ number: 1, denomination: 4, types: ["energy"] }] } } }]
+	};
+	const synthetic = reversedKeys(project(base, delta));
+	const split = buildUnlinkedTokenDeltaWrite({
+		deltaSource: delta,
+		syntheticSource: synthetic,
+		migratedSynthetic: structuredClone(synthetic),
+		baseSource: base
+	});
+	assert.equal(split, null);
+});
+
+check("a field the migration removes is deleted with Foundry's ForcedDeletion, and a retry is quiet", () => {
+	withDeletionOperator(() => {
+		const base = baseActor();
+		const delta = { system: { details: { obsolete: "legacy", keep: "custom" } }, flags: { "custom-module": { note: 1 } } };
+		const synthetic = project(base, delta);
+		const migrated = structuredClone(synthetic);
+		delete migrated.system.details.obsolete;
+		const split = buildUnlinkedTokenDeltaWrite({ deltaSource: delta, syntheticSource: synthetic, migratedSynthetic: migrated, baseSource: base });
+		assert.ok(split, "the deletion is written");
+		assert.ok(split.writePayload.system.details.obsolete instanceof NativeForcedDeletion);
+		assert.equal(split.writePayload.flags, undefined, "custom data is not rewritten");
+		assert.equal("obsolete" in split.preparedUpdate.system.details, false);
+		assert.equal(split.preparedUpdate.system.details.keep, "custom");
+		const written = applyRecursive(delta, split.writePayload);
+		assert.deepEqual(written.system.details, { keep: "custom" });
+		assert.deepEqual(written.flags, { "custom-module": { note: 1 } });
+		const synthetic2 = project(base, written);
+		const retried = buildUnlinkedTokenDeltaWrite({
+			deltaSource: written, syntheticSource: synthetic2, migratedSynthetic: structuredClone(synthetic2), baseSource: base
+		});
+		assert.equal(retried, null);
+	});
+});
+
+check("a field removed from a delta item is deleted with ForcedDeletion and the item keeps its ID and effects", () => {
+	withDeletionOperator(() => {
+		const base = baseActor();
+		const delta = {
+			items: [{ _id: "gun", name: "Gun", type: "weapon", system: { quantity: 3, legacyAmmo: { value: 4 } }, effects: [{ _id: "fx", name: "Charged" }] }]
+		};
+		const synthetic = project(base, delta);
+		const migrated = structuredClone(synthetic);
+		delete migrated.items.find(item => item._id === "gun").system.legacyAmmo;
+		const split = buildUnlinkedTokenDeltaWrite({ deltaSource: delta, syntheticSource: synthetic, migratedSynthetic: migrated, baseSource: base });
+		const entry = split.writePayload.items.find(item => item._id === "gun");
+		assert.ok(entry.system.legacyAmmo instanceof NativeForcedDeletion);
+		const written = applyRecursive(delta, split.writePayload);
+		const gun = written.items.find(item => item._id === "gun");
+		assert.equal(gun.system.quantity, 3);
+		assert.equal("legacyAmmo" in gun.system, false);
+		assert.deepEqual(gun.effects, [{ _id: "fx", name: "Charged" }]);
+	});
+});
+
+check("a required deletion fails closed when the native deletion operator is unavailable", () => {
+	withDeletionOperator(() => {
+		const base = baseActor();
+		const delta = { system: { details: { obsolete: "legacy" } } };
+		const synthetic = project(base, delta);
+		const migrated = structuredClone(synthetic);
+		delete migrated.system.details.obsolete;
+		assert.throws(
+			() => buildUnlinkedTokenDeltaWrite({ deltaSource: delta, syntheticSource: synthetic, migratedSynthetic: migrated, baseSource: base }),
+			/ForcedDeletion/
+		);
+	}, null);
+});
+
+check("a real migration change is written while a preserved field stays untouched", () => {
+	const base = baseActor();
+	base.system.resources = { legact: { max: 3, spent: 0 } };
+	const delta = {
+		system: { resources: { legact: { value: 2 } } },
+		items: [{ _id: "gun", name: "Gun", type: "weapon", system: { quantity: 3, uses: { max: "", spent: 0 } } }]
+	};
+	const synthetic = structuredClone(base);
+	synthetic.system.resources.legact.spent = 1;
+	synthetic.items = synthetic.items.map(item => item._id === "gun" ? structuredClone(delta.items[0]) : item);
+	const migrated = structuredClone(synthetic);
+	migrated.items.find(item => item._id === "gun").system.uses.max = "8";
+	const split = buildUnlinkedTokenDeltaWrite({ deltaSource: delta, syntheticSource: synthetic, migratedSynthetic: migrated, baseSource: base });
+	assert.ok(split);
+	assert.equal(split.writePayload.system, undefined, "the preserved legact override is not rewritten");
+	const gun = split.writePayload.items.find(item => item._id === "gun");
+	assert.equal(gun.system.uses.max, "8");
+	assert.equal(applyRecursive(delta, split.writePayload).system.resources.legact.value, 2);
+});
+
 if ( process.exitCode ) {
 	console.error(`${passed} passed before a failure`);
 	process.exit(process.exitCode);

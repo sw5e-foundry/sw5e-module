@@ -137,22 +137,57 @@ export function isExactAutoThrustersSnapshot(effect, item) {
 	return changes.every(change => isLegacyAutoThrustersChange(change) || isCorrectedAutoThrustersChange(change));
 }
 
+function buildCanonicalAutoThrustersChange() {
+	return {
+		key: AUTO_THRUSTERS_V14_TARGET,
+		type: "add",
+		value: AUTO_THRUSTERS_V14_FORMULA,
+		phase: "initial",
+		priority: AUTO_THRUSTERS_PRIORITY
+	};
+}
+
+/**
+ * Replace only the recognized legacy Auto-Thrusters change. Every other change is kept
+ * in place. When a corrected change is already present the legacy entries are removed
+ * instead, so the bonus is never applied twice.
+ * @param {object[]} changes
+ * @returns {{ changes: object[], customChanges: object[] }}
+ */
+export function buildAutoThrustersRepairChanges(changes=[]) {
+	const hasCorrected = changes.some(isCorrectedAutoThrustersChange);
+	let replaced = hasCorrected;
+	const out = [];
+	for ( const change of changes ) {
+		if ( isLegacyAutoThrustersChange(change) ) {
+			if ( !replaced ) out.push(buildCanonicalAutoThrustersChange());
+			replaced = true;
+			continue;
+		}
+		out.push(structuredClone(change));
+	}
+	return { changes: out, customChanges: getCustomAutoThrustersChanges(out) };
+}
+
+function getCustomAutoThrustersChanges(changes=[]) {
+	return changes.filter(change => !isLegacyAutoThrustersChange(change) && !isCorrectedAutoThrustersChange(change));
+}
+
 /**
  * @param {string} effectId
- * @param {{ transfer?: boolean }} [options]
+ * @param {{ transfer?: boolean, changes?: object[] }} [options]  `changes` are the live
+ *   effect's changes; when given, only the legacy entry is replaced (see
+ *   {@link buildAutoThrustersRepairChanges}). Without them the payload holds only the
+ *   canonical change (offline matcher helpers).
  * @returns {object}
  */
-export function buildCanonicalAutoThrustersEffectUpdate(effectId, { transfer = true } = {}) {
+export function buildCanonicalAutoThrustersEffectUpdate(effectId, { transfer = true, changes = null } = {}) {
 	const update = {
 		_id: effectId,
 		system: {
-			changes: [{
-				key: AUTO_THRUSTERS_V14_TARGET,
-				type: "add",
-				value: AUTO_THRUSTERS_V14_FORMULA,
-				phase: "initial",
-				priority: AUTO_THRUSTERS_PRIORITY
-			}]
+			changes: Array.isArray(changes)
+				? buildAutoThrustersRepairChanges(changes).changes
+				: [buildCanonicalAutoThrustersChange()]
 		}
 	};
 	if ( transfer === true ) update.transfer = true;
@@ -238,8 +273,70 @@ export function inspectAutoThrustersCandidate(actor) {
 		&& !result.needsDelete
 		&& effectIsCorrectedAutoThrusters(embedded);
 
-	if ( result.alreadyCorrect ) result.classification = "ALREADY_CORRECT";
+	if ( result.alreadyCorrect ) {
+		result.classification = "ALREADY_CORRECT";
+		return result;
+	}
+
+	// Neither the historical defect nor the corrected effect: a GM change. Leave it.
+	if ( !result.needsUpdate && !effectIsCorrectedAutoThrusters(embedded) ) {
+		result.classification = "USER_MODIFIED";
+		result.ambiguousReason = embedded.transfer === true
+			? "embedded-effect-customised"
+			: "embedded-transfer-disabled";
+		result.needsDelete = false;
+	}
 	return result;
+}
+
+function readPersistedEffect(effect) {
+	const source = effect?._source ?? effect;
+	return {
+		changes: getEffectChanges(source) ?? getEffectChanges(effect) ?? [],
+		transfer: source?.transfer ?? effect?.transfer
+	};
+}
+
+function stableJson(value) {
+	return JSON.stringify(value, (_key, entry) => {
+		if ( !entry || (typeof entry !== "object") || Array.isArray(entry) ) return entry;
+		return Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]]));
+	});
+}
+
+/**
+ * Postcondition after the migration's own write: re-read the item and effect from the
+ * live Actor and check only the persisted fields the migration wrote. Whether the effect
+ * currently contributes (disabled, suppressed) is play state and is not checked.
+ * @param {object} actor
+ * @param {object} expectation
+ * @param {string} expectation.itemId
+ * @param {string} [expectation.embeddedEffectId]
+ * @param {string} [expectation.snapshotEffectId]
+ * @param {object[]} [expectation.customChanges]  Non-Auto-Thrusters changes that must be kept.
+ * @param {boolean} [expectation.snapshotDeleted]  Also require the actor-level snapshot to be gone.
+ * @returns {{ ok: boolean, failures: string[] }}
+ */
+export function verifyPersistedAutoThrustersRepair(actor, expectation={}) {
+	const failures = [];
+	const effectId = expectation.embeddedEffectId ?? AUTO_THRUSTERS_CANONICAL_EFFECT_ID;
+	const snapshotId = expectation.snapshotEffectId ?? AUTO_THRUSTERS_CANONICAL_SNAPSHOT_ID;
+	const item = expectation.itemId ? actor?.items?.get?.(expectation.itemId) : null;
+	if ( !item ) failures.push("missing-embedded-item");
+	const effect = item?.effects?.get?.(effectId);
+	if ( !effect ) failures.push("missing-embedded-effect");
+	else {
+		const { changes, transfer } = readPersistedEffect(effect);
+		if ( changes.filter(isCorrectedAutoThrustersChange).length !== 1 ) failures.push("embedded-effect-not-corrected");
+		if ( changes.some(isLegacyAutoThrustersChange) ) failures.push("embedded-legacy-change-remains");
+		if ( transfer !== true ) failures.push("embedded-transfer-not-true");
+		if ( Array.isArray(expectation.customChanges)
+			&& (stableJson(getCustomAutoThrustersChanges(changes)) !== stableJson(expectation.customChanges)) ) {
+			failures.push("custom-changes-not-preserved");
+		}
+	}
+	if ( expectation.snapshotDeleted && actor?.effects?.has?.(snapshotId) ) failures.push("actor-level-snapshot-remains");
+	return { ok: failures.length === 0, failures };
 }
 
 /**
@@ -292,73 +389,79 @@ export async function executeAutoThrustersRemediation(actor, options={}) {
 	const result = {
 		actorId: inspection.actorId,
 		actorUuid: inspection.actorUuid,
+		actorName: actor?.name ?? null,
 		itemId: inspection.itemId,
 		itemUuid: inspection.itemUuid,
 		embeddedEffectId: inspection.embeddedEffectId,
 		snapshotEffectId: inspection.snapshotEffectId,
 		classification: inspection.classification,
+		needsReview: false,
 		updateRequested: false,
 		updateSucceeded: false,
 		updateVerified: false,
 		deleteRequested: false,
 		deleteSucceeded: false,
 		deleteVerified: false,
-		finalContributionCount: null,
+		completedSteps: [],
+		failedStep: null,
 		error: null
 	};
 
-	if ( inspection.classification === "NOT_AFFECTED" ) {
-		result.classification = "NOT_AFFECTED";
-		return result;
-	}
-	if ( inspection.classification === "AMBIGUOUS" ) {
-		result.classification = "AMBIGUOUS";
+	// No write is needed for these, so there is nothing to verify.
+	if ( inspection.classification === "NOT_AFFECTED" || inspection.classification === "ALREADY_CORRECT" ) return result;
+	if ( inspection.classification === "UNEXPANDED_INPUT" ) {
 		result.error = inspection.ambiguousReason;
 		return result;
 	}
-	if ( inspection.classification === "ALREADY_CORRECT" ) {
-		const verify = verifyLiveAutoThrustersPostcondition(actor, inspection);
-		result.finalContributionCount = verify.contributionCount;
-		result.classification = verify.ok ? "ALREADY_CORRECT" : "POSTCONDITION_FAILED";
-		if ( !verify.ok ) result.error = verify.failures.join(", ");
+	// Data that doesn't match the known defect is left untouched and reported for review.
+	if ( inspection.classification === "AMBIGUOUS" || inspection.classification === "USER_MODIFIED" ) {
+		result.needsReview = true;
+		result.error = inspection.ambiguousReason;
 		return result;
 	}
 
-	let liveActor = game.actors.get(actor.id ?? actor._id) ?? actor;
-	let liveItem = liveActor.items?.get?.(inspection.itemId);
-	let liveEffect = liveItem?.effects?.get?.(inspection.embeddedEffectId);
+	const getLiveActor = () => game.actors.get(actor.id ?? actor._id) ?? actor;
+	let liveActor = getLiveActor();
+	const liveItem = liveActor.items?.get?.(inspection.itemId);
+	const liveEffect = liveItem?.effects?.get?.(inspection.embeddedEffectId);
 	if ( !liveItem || !liveEffect ) {
 		result.classification = "UNEXPANDED_INPUT";
 		result.error = "missing-live-item-or-effect";
 		return result;
 	}
 
+	const expectation = {
+		itemId: inspection.itemId,
+		embeddedEffectId: inspection.embeddedEffectId,
+		snapshotEffectId: inspection.snapshotEffectId,
+		customChanges: getCustomAutoThrustersChanges(readPersistedEffect(liveEffect).changes)
+	};
+
 	if ( inspection.needsUpdate ) {
 		result.updateRequested = true;
 		try {
-			const payload = buildCanonicalAutoThrustersEffectUpdate(inspection.embeddedEffectId, { transfer: true });
+			const payload = buildCanonicalAutoThrustersEffectUpdate(inspection.embeddedEffectId, {
+				transfer: true,
+				changes: readPersistedEffect(liveEffect).changes
+			});
 			await liveItem.updateEmbeddedDocuments("ActiveEffect", [payload], { render: false });
 			result.updateSucceeded = true;
 		} catch ( err ) {
 			result.classification = "UPDATE_FAILED";
+			result.failedStep = "embedded-effect-update";
 			result.error = err?.message ?? String(err);
 			return result;
 		}
 
-		liveActor = game.actors.get(actor.id ?? actor._id) ?? actor;
-		liveItem = liveActor.items?.get?.(inspection.itemId);
-		liveEffect = liveItem?.effects?.get?.(inspection.embeddedEffectId);
-		const updateVerify = verifyLiveAutoThrustersPostcondition(liveActor, {
-			itemId: inspection.itemId,
-			embeddedEffectId: inspection.embeddedEffectId,
-			snapshotEffectId: inspection.snapshotEffectId
-		});
-		result.updateVerified = updateVerify.ok || !updateVerify.failures.includes("embedded-effect-not-corrected");
-		if ( !result.updateVerified ) {
+		const updateVerify = verifyPersistedAutoThrustersRepair(getLiveActor(), expectation);
+		result.updateVerified = updateVerify.ok;
+		if ( !updateVerify.ok ) {
 			result.classification = "POSTCONDITION_FAILED";
+			result.failedStep = "embedded-effect-update";
 			result.error = updateVerify.failures.join(", ");
 			return result;
 		}
+		result.completedSteps.push("embedded-effect-update");
 	} else {
 		result.updateVerified = effectIsCorrectedAutoThrusters(liveEffect);
 	}
@@ -366,36 +469,40 @@ export async function executeAutoThrustersRemediation(actor, options={}) {
 	if ( inspection.needsDelete ) {
 		result.deleteRequested = true;
 		try {
+			liveActor = getLiveActor();
 			await liveActor.deleteEmbeddedDocuments("ActiveEffect", [inspection.snapshotEffectId], { render: false });
 			result.deleteSucceeded = true;
 		} catch ( err ) {
-			result.classification = "DELETE_FAILED";
+			// After a completed update, a failed delete is a partial repair, never a skip.
+			result.classification = result.updateSucceeded ? "PARTIAL" : "DELETE_FAILED";
+			result.failedStep = "snapshot-delete";
 			result.error = err?.message ?? String(err);
 			return result;
 		}
 
-		liveActor = game.actors.get(actor.id ?? actor._id) ?? actor;
-		result.deleteVerified = !liveActor.effects?.has?.(inspection.snapshotEffectId);
+		result.deleteVerified = !getLiveActor().effects?.has?.(inspection.snapshotEffectId);
 		if ( !result.deleteVerified ) {
 			result.classification = "POSTCONDITION_FAILED";
+			result.failedStep = "snapshot-delete";
 			result.error = "actor-level-snapshot-remains";
 			return result;
 		}
+		result.completedSteps.push("snapshot-delete");
 	} else {
 		result.deleteVerified = !liveActor.effects?.has?.(inspection.snapshotEffectId);
 	}
 
-	const finalVerify = verifyLiveAutoThrustersPostcondition(liveActor, inspection);
-	result.finalContributionCount = finalVerify.contributionCount;
+	const finalVerify = verifyPersistedAutoThrustersRepair(getLiveActor(), {
+		...expectation,
+		snapshotDeleted: inspection.needsDelete
+	});
 	if ( !finalVerify.ok ) {
 		result.classification = "POSTCONDITION_FAILED";
 		result.error = finalVerify.failures.join(", ");
 		return result;
 	}
 
-	result.classification = (inspection.needsUpdate || inspection.needsDelete)
-		? "UPDATED_VERIFIED"
-		: "ALREADY_CORRECT";
+	result.classification = "UPDATED_VERIFIED";
 	return result;
 }
 

@@ -65,6 +65,8 @@ import {
 	countBlockingBwingResourceResults,
 	countContinuableAutoThrustersResults,
 	countContinuableBwingResourceResults,
+	countNeedsReviewResults,
+	collectMigrationCauseRows,
 	hasBlockingMigrationOutcome,
 	hasContinuableActorLevelErrors,
 	upsertPackLedger,
@@ -1491,7 +1493,9 @@ export const migrateWorld = async function() {
 				console.error(formatArtworkInvariantDiagnostic(violation));
 			}
 		}
-		ui.notifications.error(game.i18n.format("MIGRATION.sw5eBlocked", { version }), { permanent: true });
+		const cause = resolveBlockedCause(run, { thrown: true });
+		notifyMigrationBlocked(version, cause);
+		emitMigrationSummary(run, { version, cause });
 		throw wrapped;
 	} finally {
 		endStarshipFoodCurrentMigrationReport();
@@ -1503,27 +1507,43 @@ export const migrateWorld = async function() {
 	const continuableErrors = hasContinuableActorLevelErrors(run.summary);
 	if ( blocked && !continuableErrors ) {
 		run.summary.completionState = "blocked";
-		ui.notifications.error(game.i18n.format("MIGRATION.sw5eBlocked", { version }), { permanent: true });
+		const cause = resolveBlockedCause(run);
+		notifyMigrationBlocked(version, cause);
+		emitMigrationSummary(run, { version, cause });
 		return;
 	}
 	if ( continuableErrors || run.documentFailures.length > 0 ) {
 		run.summary.completionState = "completed-with-errors";
-		const reportedCount = Math.max(
-			run.documentFailures.length,
-			countContinuableAutoThrustersResults(run.summary),
-			countContinuableBwingResourceResults(run.summary)
-		);
-		ui.notifications.warn(
-			game.i18n.format("MIGRATION.sw5eCompleteWithErrors", { count: reportedCount, version }),
-			{ permanent: true }
-		);
+		const documents = run.documentFailures.length;
+		const starships = countContinuableAutoThrustersResults(run.summary)
+			+ countContinuableBwingResourceResults(run.summary);
+		let message;
+		if ( documents && starships ) {
+			message = game.i18n.format("MIGRATION.sw5eCompleteWithMixedErrors", { documents, starships, version });
+		} else if ( starships ) {
+			message = game.i18n.format("MIGRATION.sw5eCompleteWithStarshipErrors", { count: starships, version });
+		} else {
+			message = game.i18n.format("MIGRATION.sw5eCompleteWithErrors", { count: documents, version });
+		}
+		ui.notifications.warn(message, { permanent: true });
+		emitMigrationSummary(run, { version });
 		return;
 	}
 
+	// Needs-review starships were left unchanged and are reported; they don't hold back the stamp.
+	const needsReview = countNeedsReviewResults(run.summary);
 	run.summary.completionState = "completed";
 	if ( moduleVersion === "#{VERSION}#" ) {
 		run.summary.stampSkippedReason = "development-placeholder-version";
-		ui.notifications.info(game.i18n.format("MIGRATION.sw5eCompleteSuccessDevelopment", { version }), { permanent: true });
+		if ( needsReview ) {
+			ui.notifications.warn(
+				game.i18n.format("MIGRATION.sw5eCompleteNeedsReviewDevelopment", { version, count: needsReview }),
+				{ permanent: true }
+			);
+		} else {
+			ui.notifications.info(game.i18n.format("MIGRATION.sw5eCompleteSuccessDevelopment", { version }), { permanent: true });
+		}
+		emitMigrationSummary(run, { version });
 		return;
 	}
 
@@ -1535,7 +1555,6 @@ export const migrateWorld = async function() {
 			throw new Error(`Migration stamp mismatch: expected ${moduleVersion}, got ${persisted}`);
 		}
 		run.summary.stampPersisted = true;
-		ui.notifications.info(game.i18n.format("MIGRATION.sw5eCompleteSuccess", { version: moduleVersion }), { permanent: true });
 	} catch(err) {
 		run.summary.completionState = "blocked";
 		const wrapped = wrapUnexpectedMigrationError(err, run);
@@ -1544,10 +1563,102 @@ export const migrateWorld = async function() {
 			originalMessage: wrapped.originalError?.message ?? wrapped.message,
 			originalStack: wrapped.originalStack
 		});
-		ui.notifications.error(game.i18n.format("MIGRATION.sw5eBlocked", { version }), { permanent: true });
+		const cause = resolveBlockedCause(run, { stampFailed: true });
+		notifyMigrationBlocked(version, cause);
+		emitMigrationSummary(run, { version, cause });
 		throw wrapped;
 	}
+
+	// "Stamped" is reported only after the stamp has been read back.
+	if ( needsReview ) {
+		ui.notifications.warn(
+			game.i18n.format("MIGRATION.sw5eCompleteNeedsReview", { version: moduleVersion, count: needsReview }),
+			{ permanent: true }
+		);
+	} else {
+		ui.notifications.info(game.i18n.format("MIGRATION.sw5eCompleteSuccess", { version: moduleVersion }), { permanent: true });
+	}
+	emitMigrationSummary(run, { version: moduleVersion });
 };
+
+/**
+ * Name the cause class of a blocked migration for the notice and the summary record.
+ * @param {object} run
+ * @param {{ thrown?: boolean, stampFailed?: boolean }} [options]
+ * @returns {{ id: string, key: string, data: object }}
+ */
+function resolveBlockedCause(run, { thrown=false, stampFailed=false }={}) {
+	if ( stampFailed ) return { id: "stamp", key: "MIGRATION.sw5eCauseStamp", data: {} };
+	const barrier = run.summary?.dnd5eBarrier;
+	if ( (barrier?.required && !barrier.passed) || (thrown && run.identity?.phase === "dnd5e-barrier") ) {
+		return { id: "barrier", key: "MIGRATION.sw5eCauseBarrier", data: {} };
+	}
+	const failedPack = (run.packLedger ?? []).find(row => row.failurePhase)
+		?? (thrown && run.identity?.packId ? { packId: run.identity.packId, failurePhase: run.identity.phase } : null);
+	if ( failedPack ) {
+		return {
+			id: "pack",
+			key: "MIGRATION.sw5eCausePack",
+			data: { pack: failedPack.packId, phase: failedPack.failurePhase ?? "unknown" }
+		};
+	}
+	const at = run.summary?.autoThrusters ?? {};
+	const br = run.summary?.bwingResources ?? {};
+	if ( at.postconditionFailed || at.laterOverwrite || br.postconditionFailed ) {
+		return { id: "remediation-check", key: "MIGRATION.sw5eCauseRemediationCheck", data: {} };
+	}
+	if ( at.unexpandedInput ) return { id: "unexpanded-input", key: "MIGRATION.sw5eCauseUnexpandedInput", data: {} };
+	return { id: "unexpected", key: "MIGRATION.sw5eCauseUnexpected", data: {} };
+}
+
+function notifyMigrationBlocked(version, cause) {
+	const causeText = game.i18n.format(cause.key, cause.data ?? {});
+	ui.notifications.error(game.i18n.format("MIGRATION.sw5eBlockedCause", { version, cause: causeText }), { permanent: true });
+}
+
+/**
+ * Write the single end-of-run console record. Called on every migrateWorld exit.
+ * @param {object} run
+ * @param {{ version: string, cause?: object }} options
+ * @returns {object}
+ */
+function emitMigrationSummary(run, { version, cause=null }={}) {
+	const summary = run.summary ?? {};
+	const rows = collectMigrationCauseRows(run);
+	const record = {
+		version,
+		completionState: summary.completionState,
+		stampPersisted: summary.stampPersisted,
+		stampSkippedReason: summary.stampSkippedReason,
+		cause: cause?.id ?? null,
+		causeDetail: cause?.data ?? null,
+		counts: {
+			documentsAttempted: summary.documentsAttempted,
+			documentsUpdated: summary.documentsUpdated,
+			documentsUnchanged: summary.documentsUnchanged,
+			expectedLegacyNoOps: summary.expectedLegacyNoOps,
+			documentFailures: summary.documentFailures,
+			packsAttempted: summary.packsAttempted,
+			packFailures: summary.packFailures,
+			artworkInvariantSkips: summary.artworkInvariantSkips,
+			collectionLossSkips: summary.collectionLossSkips,
+			failed: rows.failed.length,
+			needsReview: rows.needsReview.length
+		},
+		dnd5eBarrier: summary.dnd5eBarrier ?? null,
+		autoThrusters: { ...(summary.autoThrusters ?? {}) },
+		bwingResources: { ...(summary.bwingResources ?? {}) },
+		failed: rows.failed,
+		needsReview: rows.needsReview,
+		packLedger: (run.packLedger ?? []).map(row => ({ ...row }))
+	};
+	run.lastSummaryRecord = record;
+	const level = summary.completionState === "blocked"
+		? "error"
+		: ((summary.completionState === "completed") && !rows.needsReview.length ? "info" : "warn");
+	console[level]("SW5E MODULE | Migration summary", record);
+	return record;
+}
 
 /**
  * Document migration body for migrateWorld (Actors, Items, Scenes, world packs).
@@ -2452,7 +2563,8 @@ export function migrateItemData(item, migrationData, flags={}, context={}) {
 	const itemContext = resolveItemContext(flags, context, item);
 	const normalizedItem = foundry.utils.deepClone(item);
 	const normalizedLegacyMasterItem = normalizeLegacyMasterItemSource(normalizedItem);
-	const normalizedDnd5eItem = normalizeDnd5eItemSource(normalizedItem);
+	// World migration writes stored fields only; the tool index mirrors are pack-only.
+	const normalizedDnd5eItem = normalizeDnd5eItemSource(normalizedItem, { toolIndexMirrors: false });
 	const normalizedLegacyStarshipItem = normalizeLegacyStarshipItemSource(normalizedItem);
 	const migratedItem = applyDocumentMigration(CONFIG.Item.documentClass, normalizedItem);
 	const workingItem = migratedItem.source;
@@ -2639,7 +2751,8 @@ export const migrateSceneData = function(scene, migrationData, context={}) {
 		const update = {};
 		applyImagePathMigration(t, update);
 		_migrateObjectFlags(t, update);
-		if ( !game.actors.has(t.actorId) ) update.actorId = null;
+		// Clear only a reference to a missing actor; a token without an actor needs no write.
+		if ( t.actorId && !game.actors.has(t.actorId) ) update.actorId = null;
 		const deltaSource = (!t.actorLink && t.actorId) ? getTokenActorDeltaSource(t) : null;
 		if ( deltaSource ) {
 			const actorFlags = { persistSourceMigration: false };
@@ -2774,8 +2887,16 @@ function applyUpdateToClone(source, updateData) {
 	return clone;
 }
 
+function canonicalJson(value) {
+	return JSON.stringify(value, (_key, entry) => {
+		if ( !entry || (typeof entry !== "object") || Array.isArray(entry) ) return entry;
+		return Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]]));
+	});
+}
+
+/** Key-order-insensitive comparison: a document class that only reorders keys is no change. */
 function sourcesDiffer(left, right) {
-	return JSON.stringify(left) !== JSON.stringify(right);
+	return canonicalJson(left) !== canonicalJson(right);
 }
 
 function applyDocumentMigration(DocumentClass, source) {
@@ -2910,6 +3031,9 @@ function _normalizeItemChoiceValue(value, moduleId) {
 	return { value, changed };
 }
 
+/** The fields of dnd5e's SubclassValueData. */
+const SUBCLASS_VALUE_FIELDS = ["document", "uuid"];
+
 function _normalizeSubclassValue(value, moduleId) {
 	if ( !value || (typeof value !== "object") ) return { value: {}, changed: true };
 
@@ -2939,7 +3063,11 @@ function _normalizeSubclassValue(value, moduleId) {
 		};
 	}
 
-	return { value: {}, changed: Object.keys(value).length > 0 };
+	// dnd5e's SubclassValueData stores an unselected subclass as its field defaults,
+	// `{document: null, uuid: null}`. That is already normalized; only other (legacy) keys
+	// are a change.
+	const changed = Object.keys(value).some(key => !SUBCLASS_VALUE_FIELDS.includes(key));
+	return changed ? { value: {}, changed } : { value, changed };
 }
 
 /**

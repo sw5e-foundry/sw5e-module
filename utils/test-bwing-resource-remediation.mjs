@@ -11,6 +11,12 @@ import {
 } from "../scripts/bwing-resource-remediation.mjs";
 import { AUTO_THRUSTERS_CANONICAL_EFFECT_ID } from "../scripts/auto-thrusters-remediation.mjs";
 import {
+	createMigrationRunState,
+	recordBwingResourceRemediationResult,
+	hasBlockingMigrationOutcome,
+	hasContinuableActorLevelErrors
+} from "../scripts/migration-identity.mjs";
+import {
 	installMigrationTestHarness,
 	resetMigrationTestHarness,
 	createMockActor
@@ -105,6 +111,91 @@ await check("already-canonical 44/44/75/75 is idempotent, not ambiguous", async 
 	const result = await executeBwingResourceRemediation(game.actors.get("LRB3mTAKyvKVAV3Z"));
 	assert.equal(result.classification, "ALREADY_CANONICAL");
 	assert.equal(result.updateRequested, false);
+	resetMigrationTestHarness();
+});
+
+// PLAN-02 C1: play state is not a migration failure.
+
+function runWith(result) {
+	const run = createMigrationRunState();
+	recordBwingResourceRemediationResult(run, result);
+	return run;
+}
+
+const CANONICAL_HP = {
+	value: BWING_CANONICAL_HULL.value,
+	max: BWING_CANONICAL_HULL.max,
+	temp: BWING_CANONICAL_SHIELDS.temp,
+	tempmax: BWING_CANONICAL_SHIELDS.tempmax
+};
+
+await check("a B-Wing damaged in play is NOT_APPLICABLE: no write, no warning", async () => {
+	const damaged = { value: 20, max: 44, temp: 10, tempmax: 75 };
+	installMigrationTestHarness({ actors: [createMockActor(bwingActor(damaged))] });
+	const actor = game.actors.get("LRB3mTAKyvKVAV3Z");
+	let updates = 0;
+	const update = actor.update.bind(actor);
+	actor.update = async (...args) => { updates += 1; return update(...args); };
+	const result = await executeBwingResourceRemediation(actor);
+	assert.equal(result.classification, "RESOURCE_NOT_APPLICABLE");
+	assert.equal(updates, 0);
+	const run = runWith(result);
+	assert.equal(run.summary.bwingResources.notApplicable, 1);
+	assert.equal(run.summary.bwingResources.needsReview, 0);
+	assert.equal(hasBlockingMigrationOutcome(run.summary), false);
+	assert.equal(hasContinuableActorLevelErrors(run.summary), false);
+	resetMigrationTestHarness();
+});
+
+await check("canonical stored HP with different prepared HP is ALREADY_CANONICAL, not a failure", async () => {
+	const source = bwingActor(CANONICAL_HP);
+	source._source = {
+		system: { attributes: { hp: { ...CANONICAL_HP } } },
+		flags: structuredClone(source.flags),
+		_stats: structuredClone(source._stats)
+	};
+	source.system = { attributes: { hp: { value: 44, max: 50, temp: 75, tempmax: 90 } } };
+	installMigrationTestHarness({ actors: [createMockActor(source)] });
+	const result = await executeBwingResourceRemediation(game.actors.get("LRB3mTAKyvKVAV3Z"));
+	assert.equal(result.classification, "ALREADY_CANONICAL");
+	assert.equal(result.error, null);
+	assert.equal(hasBlockingMigrationOutcome(runWith(result).summary), false);
+	resetMigrationTestHarness();
+});
+
+await check("missing or replaced B-Wing items are needs review, not continuable errors", async () => {
+	const source = bwingActor();
+	source.items = source.items.filter(item => item._id !== BWING_SIZE_ITEM_ID);
+	installMigrationTestHarness({ actors: [createMockActor(source)] });
+	const result = await executeBwingResourceRemediation(game.actors.get("LRB3mTAKyvKVAV3Z"));
+	assert.equal(result.classification, "RESOURCE_AMBIGUOUS");
+	assert.equal(result.needsReview, true);
+	assert.equal(result.error, "missing-required-items");
+	const run = runWith(result);
+	assert.equal(run.summary.bwingResources.needsReview, 1);
+	assert.equal(hasContinuableActorLevelErrors(run.summary), false);
+	assert.equal(hasBlockingMigrationOutcome(run.summary), false);
+	resetMigrationTestHarness();
+});
+
+await check("a stored HP write that does not persist fails the postcondition and blocks", async () => {
+	installMigrationTestHarness({ actors: [createMockActor(bwingActor())] });
+	const actor = game.actors.get("LRB3mTAKyvKVAV3Z");
+	actor.update = async () => actor;
+	const result = await executeBwingResourceRemediation(actor);
+	assert.equal(result.classification, "RESOURCE_POSTCONDITION_FAILED");
+	assert.match(result.error, /stored-/);
+	assert.equal(hasBlockingMigrationOutcome(runWith(result).summary), true);
+	resetMigrationTestHarness();
+});
+
+await check("a failed B-Wing write is continuable and counted as a failure", async () => {
+	installMigrationTestHarness({ actors: [createMockActor(bwingActor())] });
+	const actor = game.actors.get("LRB3mTAKyvKVAV3Z");
+	actor.update = async () => { throw new Error("update refused"); };
+	const result = await executeBwingResourceRemediation(actor);
+	assert.equal(result.classification, "RESOURCE_UPDATE_FAILED");
+	assert.equal(hasContinuableActorLevelErrors(runWith(result).summary), true);
 	resetMigrationTestHarness();
 });
 

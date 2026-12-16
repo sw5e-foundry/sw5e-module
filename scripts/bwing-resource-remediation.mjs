@@ -19,6 +19,12 @@ export const BWING_CANONICAL_SHIELDS = { temp: 75, tempmax: 75 };
 
 const PRE_DND5E_TUPLE = Object.freeze({ value: 38, max: 0, temp: 57, tempmax: null });
 const POST_DND5E_TUPLE = Object.freeze({ value: 0, max: 0, temp: 57, tempmax: 0 });
+const CANONICAL_TUPLE = Object.freeze({
+	value: BWING_CANONICAL_HULL.value,
+	max: BWING_CANONICAL_HULL.max,
+	temp: BWING_CANONICAL_SHIELDS.temp,
+	tempmax: BWING_CANONICAL_SHIELDS.tempmax
+});
 
 function readHp(actor) {
 	const top = actor?._source?.system?.attributes?.hp ?? actor?.system?.attributes?.hp ?? {};
@@ -101,32 +107,28 @@ export function inspectBwingResourceCandidate(actor) {
 		return result;
 	}
 
+	// Stored values only: prepared HP includes effects and play state.
 	const { top, legacy } = readHp(actor);
-	if ( !((top.value === legacy.value) && (top.max === legacy.max) && (top.temp === legacy.temp) && (top.tempmax === legacy.tempmax)) ) {
-		result.classification = "RESOURCE_AMBIGUOUS";
-		result.ambiguousReason = "top-level-legacy-mismatch";
-		return result;
-	}
-
-	const canonicalTuple = {
-		value: BWING_CANONICAL_HULL.value,
-		max: BWING_CANONICAL_HULL.max,
-		temp: BWING_CANONICAL_SHIELDS.temp,
-		tempmax: BWING_CANONICAL_SHIELDS.tempmax
-	};
+	const isHistorical = hp => hpMatchesTuple(hp, PRE_DND5E_TUPLE) || hpMatchesTuple(hp, POST_DND5E_TUPLE);
 	const pre = hpMatchesTuple(top, PRE_DND5E_TUPLE) && hpMatchesTuple(legacy, PRE_DND5E_TUPLE);
 	const post = hpMatchesTuple(top, POST_DND5E_TUPLE) && hpMatchesTuple(legacy, POST_DND5E_TUPLE);
-	const canonical = hpMatchesTuple(top, canonicalTuple) && hpMatchesTuple(legacy, canonicalTuple);
 
-	if ( canonical ) {
-		result.classification = "ALREADY_CANONICAL";
-		result.alreadyCanonical = true;
-		result.needsUpdate = false;
-		result.historicalTuple = "canonical";
-		return result;
-	}
 	if ( !pre && !post ) {
-		result.classification = "RESOURCE_AMBIGUOUS";
+		// Half of the known broken tuple: the defect may be present, so don't guess.
+		if ( isHistorical(top) || isHistorical(legacy) ) {
+			result.classification = "RESOURCE_AMBIGUOUS";
+			result.ambiguousReason = "top-level-legacy-mismatch";
+			return result;
+		}
+		if ( hpMatchesTuple(top, CANONICAL_TUPLE) && hpMatchesTuple(legacy, CANONICAL_TUPLE) ) {
+			result.classification = "ALREADY_CANONICAL";
+			result.alreadyCanonical = true;
+			result.needsUpdate = false;
+			result.historicalTuple = "canonical";
+			return result;
+		}
+		// Not the historical defect (for example a ship damaged in play): nothing to do.
+		result.classification = "RESOURCE_NOT_APPLICABLE";
 		result.ambiguousReason = "resource-tuple";
 		return result;
 	}
@@ -157,21 +159,17 @@ export function buildBwingCanonicalResourceUpdate() {
 }
 
 /**
+ * Postcondition after the migration's own write: the stored hull and shield values on the
+ * re-read Actor. Prepared HP is derived (effects, play state) and is not checked.
  * @param {object} actor
  * @returns {{ ok: boolean, failures: string[] }}
  */
 export function verifyLiveBwingResourcePostcondition(actor) {
 	const failures = [];
-	const { top } = readHp(actor);
-	const expected = {
-		value: BWING_CANONICAL_HULL.value,
-		max: BWING_CANONICAL_HULL.max,
-		temp: BWING_CANONICAL_SHIELDS.temp,
-		tempmax: BWING_CANONICAL_SHIELDS.tempmax
-	};
-	for ( const key of Object.keys(expected) ) {
-		if ( Number(top?.[key]) !== expected[key] ) failures.push(`stored-${key}`);
-		if ( Number(actor.system?.attributes?.hp?.[key]) !== expected[key] ) failures.push(`prepared-${key}`);
+	const { top, legacy } = readHp(actor);
+	for ( const key of Object.keys(CANONICAL_TUPLE) ) {
+		if ( Number(top?.[key]) !== CANONICAL_TUPLE[key] ) failures.push(`stored-${key}`);
+		if ( Number(legacy?.[key]) !== CANONICAL_TUPLE[key] ) failures.push(`stored-legacy-${key}`);
 	}
 	return { ok: failures.length === 0, failures };
 }
@@ -185,7 +183,9 @@ export async function executeBwingResourceRemediation(actor) {
 	const result = {
 		actorId: inspection.actorId,
 		actorUuid: inspection.actorUuid,
+		actorName: actor?.name ?? null,
 		classification: inspection.classification,
+		needsReview: false,
 		updateRequested: false,
 		updateSucceeded: false,
 		updateVerified: false,
@@ -193,18 +193,15 @@ export async function executeBwingResourceRemediation(actor) {
 		historicalTuple: inspection.historicalTuple
 	};
 
-	if ( inspection.classification === "NOT_BWING" ) return result;
-	if ( inspection.classification === "RESOURCE_AMBIGUOUS" ) {
-		result.error = inspection.ambiguousReason;
+	// No write is needed for these, so there is nothing to verify.
+	if ( ["NOT_BWING", "ALREADY_CANONICAL", "RESOURCE_NOT_APPLICABLE"].includes(inspection.classification) ) {
+		if ( inspection.classification === "RESOURCE_NOT_APPLICABLE" ) result.reason = inspection.ambiguousReason;
 		return result;
 	}
-	if ( inspection.classification === "ALREADY_CANONICAL" ) {
-		const verify = verifyLiveBwingResourcePostcondition(actor);
-		result.updateVerified = verify.ok;
-		if ( !verify.ok ) {
-			result.classification = "RESOURCE_POSTCONDITION_FAILED";
-			result.error = verify.failures.join(", ");
-		}
+	// Data that doesn't match the known defect is left untouched and reported for review.
+	if ( inspection.classification === "RESOURCE_AMBIGUOUS" ) {
+		result.needsReview = true;
+		result.error = inspection.ambiguousReason;
 		return result;
 	}
 

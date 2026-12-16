@@ -157,10 +157,13 @@ function createEmptyAutoThrustersRemediationSummary() {
 		updatedVerified: 0,
 		skipped: 0,
 		ambiguous: 0,
+		userModified: 0,
+		needsReview: 0,
 		unexpandedInput: 0,
 		barrierFailed: 0,
 		updateFailed: 0,
 		deleteFailed: 0,
+		partial: 0,
 		postconditionFailed: 0,
 		laterOverwrite: 0
 	};
@@ -172,11 +175,13 @@ function createEmptyBwingResourceSummary() {
 		matched: 0,
 		notBwing: 0,
 		alreadyCanonical: 0,
+		notApplicable: 0,
 		updateRequested: 0,
 		updateSucceeded: 0,
 		updateVerified: 0,
 		updatedVerified: 0,
 		ambiguous: 0,
+		needsReview: 0,
 		updateFailed: 0,
 		postconditionFailed: 0
 	};
@@ -216,14 +221,17 @@ export function countBlockingAutoThrustersRemediationResults(summary={}) {
 }
 
 /**
+ * Failed or partial Auto-Thrusters writes: they keep the stamp back and are retried.
+ * Needs-review results (ambiguous, user-modified) are not counted: no write was made,
+ * and a retry can't change the outcome.
  * @param {object} [summary]
  * @returns {number}
  */
 export function countContinuableAutoThrustersResults(summary={}) {
 	const at = summary?.autoThrusters ?? {};
-	return Number(at.ambiguous ?? 0)
-		+ Number(at.updateFailed ?? 0)
-		+ Number(at.deleteFailed ?? 0);
+	return Number(at.updateFailed ?? 0)
+		+ Number(at.deleteFailed ?? 0)
+		+ Number(at.partial ?? 0);
 }
 
 /**
@@ -241,8 +249,17 @@ export function countBlockingBwingResourceResults(summary={}) {
  */
 export function countContinuableBwingResourceResults(summary={}) {
 	const br = summary?.bwingResources ?? {};
-	return Number(br.ambiguous ?? 0)
-		+ Number(br.updateFailed ?? 0);
+	return Number(br.updateFailed ?? 0);
+}
+
+/**
+ * Starships the migration left unchanged because their data doesn't match a known defect.
+ * @param {object} [summary]
+ * @returns {number}
+ */
+export function countNeedsReviewResults(summary={}) {
+	return Number(summary?.autoThrusters?.needsReview ?? 0)
+		+ Number(summary?.bwingResources?.needsReview ?? 0);
 }
 
 /**
@@ -309,6 +326,22 @@ export function recordAutoThrustersRemediationResult(run, result={}) {
 		case "AMBIGUOUS":
 			at.candidatesFound += 1;
 			at.ambiguous += 1;
+			at.needsReview += 1;
+			return;
+		case "USER_MODIFIED":
+			at.candidatesFound += 1;
+			at.matched += 1;
+			at.userModified += 1;
+			at.needsReview += 1;
+			return;
+		case "PARTIAL":
+			at.candidatesFound += 1;
+			at.matched += 1;
+			if ( result.updateRequested ) at.updateRequested += 1;
+			if ( result.updateSucceeded ) at.updateSucceeded += 1;
+			if ( result.updateVerified ) at.updateVerified += 1;
+			if ( result.deleteRequested ) at.deleteRequested += 1;
+			at.partial += 1;
 			return;
 		case "UNEXPANDED_INPUT":
 			at.unexpandedInput += 1;
@@ -373,9 +406,14 @@ export function recordBwingResourceRemediationResult(run, result={}) {
 			if ( result.updateVerified ) br.updateVerified += 1;
 			br.updatedVerified += 1;
 			return;
+		case "RESOURCE_NOT_APPLICABLE":
+			br.matched += 1;
+			br.notApplicable += 1;
+			return;
 		case "RESOURCE_AMBIGUOUS":
 			br.matched += 1;
 			br.ambiguous += 1;
+			br.needsReview += 1;
 			return;
 		case "RESOURCE_UPDATE_FAILED":
 			br.matched += 1;
@@ -467,6 +505,66 @@ export function recordDocumentFailure(run, err, identity={}) {
 	run.summary.documentFailures = run.documentFailures.length;
 	console.error("SW5E MODULE | Document migration failed", record);
 	return record;
+}
+
+const REMEDIATION_FAILURE_CLASSES = new Set([
+	"UNEXPANDED_INPUT",
+	"DND5E_BARRIER_FAILED",
+	"UPDATE_FAILED",
+	"DELETE_FAILED",
+	"PARTIAL",
+	"POSTCONDITION_FAILED",
+	"LATER_OVERWRITE",
+	"RESOURCE_UPDATE_FAILED",
+	"RESOURCE_POSTCONDITION_FAILED"
+]);
+
+function remediationRow(result, remediation) {
+	return {
+		source: remediation,
+		documentType: "Actor",
+		documentId: result.actorId ?? null,
+		documentName: result.actorName ?? null,
+		classification: result.classification ?? null,
+		reason: result.error ?? result.reason ?? null,
+		completedSteps: Array.isArray(result.completedSteps) ? [...result.completedSteps] : [],
+		failedStep: result.failedStep ?? null
+	};
+}
+
+/**
+ * Rows for the end-of-run summary and the Migration Tools panel, from the in-memory run
+ * state only: every failed or partial result (document failures and starship repairs)
+ * and every starship left unchanged for review.
+ * @param {object} [run]
+ * @returns {{ failed: object[], needsReview: object[] }}
+ */
+export function collectMigrationCauseRows(run) {
+	const failed = [];
+	const needsReview = [];
+	for ( const failure of run?.documentFailures ?? [] ) {
+		failed.push({
+			source: "document",
+			documentType: failure.documentType ?? null,
+			documentId: failure.documentId ?? null,
+			documentName: failure.documentName ?? null,
+			packId: failure.packId ?? null,
+			phase: failure.phase ?? null,
+			classification: "DOCUMENT_FAILURE",
+			reason: failure.originalMessage ?? null,
+			completedSteps: [],
+			failedStep: failure.phase ?? null
+		});
+	}
+	const remediations = [
+		...(run?.remediationResults ?? []).map(result => [result, "auto-thrusters"]),
+		...(run?.bwingResults ?? []).map(result => [result, "bwing-resources"])
+	];
+	for ( const [result, remediation] of remediations ) {
+		if ( result?.needsReview ) needsReview.push(remediationRow(result, remediation));
+		else if ( REMEDIATION_FAILURE_CLASSES.has(result?.classification) ) failed.push(remediationRow(result, remediation));
+	}
+	return { failed, needsReview };
 }
 
 /**

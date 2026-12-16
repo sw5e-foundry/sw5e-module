@@ -37,6 +37,7 @@ import {
 	countOwnedPowersKnown,
 	resolvePreparedPowersKnownMax
 } from "../powercasting-known.mjs";
+import { applyPowerCastingMethod, getPowerCastingMethodUpdate } from "../dnd5e-source-normalization.mjs";
 
 const PRECALCULATED_SPELLCASTING_KEY = "sw5e-preCalculatedSpellcastingClasses";
 let baseActorTabsWrapped = false;
@@ -208,22 +209,15 @@ function isSw5ePowerData(itemData) {
 	);
 }
 
+// Recognition stays local to the create/drop path; only the method write is shared with
+// world migration, so sharing it does not broaden which items count as powers.
 function getDroppedPowerNormalizationUpdates(itemData) {
 	if ( !isSw5ePowerData(itemData) ) return null;
-
-	return {
-		"system.method": "powerCasting",
-		"system.prepared": true
-	};
+	return getPowerCastingMethodUpdate(itemData);
 }
 
 function normalizeDroppedPowerData(itemData) {
-	const updates = getDroppedPowerNormalizationUpdates(itemData);
-	if ( !updates ) return itemData;
-
-	itemData.system ??= {};
-	itemData.system.method = updates["system.method"];
-	itemData.system.prepared = updates["system.prepared"];
+	if ( isSw5ePowerData(itemData) ) applyPowerCastingMethod(itemData);
 	return itemData;
 }
 

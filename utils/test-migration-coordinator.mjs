@@ -35,8 +35,14 @@ function expectedCompleteWithErrors(version, count) {
 	return formatLocalization("MIGRATION.sw5eCompleteWithErrors", { version, count });
 }
 
-function expectedBlocked(version) {
-	return formatLocalization("MIGRATION.sw5eBlocked", { version });
+// PLAN-02 C3: the blocked notice names its cause class.
+function expectedBlocked(version, causeKey="MIGRATION.sw5eCauseUnexpected", causeData={}) {
+	return formatLocalization("MIGRATION.sw5eBlockedCause", { version, cause: formatLocalization(causeKey, causeData) });
+}
+
+function isBlockedNotice(message, version) {
+	const prefix = formatLocalization("MIGRATION.sw5eBlockedCause", { version, cause: "\u0000" }).split("\u0000")[0];
+	return String(message).startsWith(prefix);
 }
 
 function expectedLegacyCleanComplete(version) {
@@ -56,7 +62,7 @@ function hasCompleteWithErrors(notifications, version="1.4.1", count=1) {
 }
 
 function hasBlocked(notifications, version="1.4.1") {
-	return Boolean(notificationMessage(notifications, "error", expectedBlocked(version)));
+	return notifications.some(n => n.type === "error" && isBlockedNotice(n.message, version));
 }
 
 function hasDevelopmentCompleteSuccess(notifications, version="#{VERSION}#") {
@@ -726,7 +732,7 @@ await check("Placeholder #{VERSION}# still remediates Auto-Thrusters and stamps 
 	resetMigrationTestHarness();
 });
 
-await check("Ambiguous Auto-Thrusters remediation blocks clean success", async () => {
+await check("Ambiguous Auto-Thrusters remediation is reported for review and does not hold back completion", async () => {
 	const broken = {
 		_id: "LRB3mTAKyvKVAV3Z",
 		name: "A/SF-01 B-wing starfighter",
@@ -751,9 +757,14 @@ await check("Ambiguous Auto-Thrusters remediation blocks clean success", async (
 	await migrateWorld();
 	const run = getLastMigrationRun();
 	assert.equal(run.summary.autoThrusters.ambiguous >= 1, true);
-	assert.equal(run.summary.completionState, "completed-with-errors");
+	assert.equal(run.summary.completionState, "completed");
 	assert.equal(hasDevelopmentCompleteSuccess(notifications, "#{VERSION}#"), false);
-	assert.ok(hasCompleteWithErrors(notifications, "#{VERSION}#", run.summary.autoThrusters.ambiguous));
+	assert.equal(hasCompleteWithErrors(notifications, "#{VERSION}#", run.summary.autoThrusters.ambiguous), false);
+	const review = formatLocalization("MIGRATION.sw5eCompleteNeedsReviewDevelopment", {
+		version: "#{VERSION}#",
+		count: run.summary.autoThrusters.needsReview
+	});
+	assert.ok(notifications.some(n => n.type === "warn" && n.message === review));
 	resetMigrationTestHarness();
 });
 

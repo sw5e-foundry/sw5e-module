@@ -93,28 +93,35 @@ function isSw5ePowerData(item) {
 	)
 }
 
+/**
+ * The casting-method update a recognized SW5e power needs, or null when it already uses
+ * powerCasting. Shared by world migration and the power create/drop path; each caller
+ * applies its own recognition rule first. Only `system.method` is ever written: dnd5e
+ * 6.1.2 rebuilds powerCasting as a base SpellcastingModel, so `prepared` has no effect
+ * on SW5e powers and is never read or written here.
+ * @param {object} itemData
+ * @returns {{"system.method": "powerCasting"}|null}
+ */
+export function getPowerCastingMethodUpdate(itemData) {
+	if ( itemData?.system?.method === "powerCasting" ) return null
+	return { "system.method": "powerCasting" }
+}
+
+/**
+ * Apply {@link getPowerCastingMethodUpdate} to item source data in place.
+ * @param {object} itemData
+ * @returns {boolean}  Whether the method changed.
+ */
+export function applyPowerCastingMethod(itemData) {
+	if ( !itemData || !getPowerCastingMethodUpdate(itemData) ) return false
+	itemData.system ??= {}
+	itemData.system.method = "powerCasting"
+	return true
+}
+
 function normalizePowerCastingDefaults(item) {
 	if ( !isSw5ePowerData(item) ) return false
-	item.system ??= {}
-	let changed = false
-
-	if ( item.system.method !== "powerCasting" ) {
-		item.system.method = "powerCasting"
-		changed = true
-	}
-
-	if ( item.system.prepared !== true ) {
-		item.system.prepared = true
-		changed = true
-	}
-
-	item.system.preparation ??= {}
-	if ( item.system.preparation.prepared !== true ) {
-		item.system.preparation.prepared = true
-		changed = true
-	}
-
-	return changed
+	return applyPowerCastingMethod(item)
 }
 
 function hasProperty(properties, key) {
@@ -510,7 +517,17 @@ function normalizeLegacyManeuverSourceClass(item) {
 	return true
 }
 
-function normalizeLegacyToolShape(item) {
+/**
+ * Normalize historical tool shapes.
+ *
+ * Pack builds (`toolIndexMirrors: true`, the default) also write the top-level
+ * `system.toolType` / `system.baseItem` index mirrors. World migration passes
+ * `toolIndexMirrors: false`: dnd5e's schema drops those fields, so writing them would
+ * mark every tool as changed on every run. It writes only stored fields instead: a
+ * historical alias in `system.type.value`, and an empty `system.type.baseItem` filled
+ * from a legacy top-level `baseItem`.
+ */
+function normalizeLegacyToolShape(item, { toolIndexMirrors=true }={}) {
 	if ( item?.type !== "tool" ) return false
 	item.system ??= {}
 
@@ -518,6 +535,21 @@ function normalizeLegacyToolShape(item) {
 	const sourceType = item.system.type
 	const toolType = TOOL_TYPE_VALUE_MAP[sourceType?.value ?? item.system.toolType]
 	const baseItem = sourceType?.baseItem ?? item.system.baseItem
+
+	if ( !toolIndexMirrors ) {
+		const legacyBaseItem = item.system.baseItem
+		if ( toolType && sourceType?.value !== toolType ) {
+			item.system.type = isObjectLike(sourceType) ? sourceType : {}
+			item.system.type.value = toolType
+			changed = true
+		}
+		if ( typeof legacyBaseItem === "string" && legacyBaseItem && !item.system.type?.baseItem ) {
+			item.system.type = isObjectLike(item.system.type) ? item.system.type : {}
+			item.system.type.baseItem = legacyBaseItem
+			changed = true
+		}
+		return changed
+	}
 
 	if ( toolType && item.system.toolType !== toolType ) {
 		item.system.toolType = toolType
@@ -532,6 +564,26 @@ function normalizeLegacyToolShape(item) {
 	return changed
 }
 
+/**
+ * Compare dotted numeric versions. Missing or non-numeric parts count as 0.
+ * @returns {number} negative when a < b, 0 when equal, positive when a > b
+ */
+function compareSystemVersions(a, b) {
+	const pa = String(a).split(".").map(part => Number.parseInt(part, 10) || 0)
+	const pb = String(b).split(".").map(part => Number.parseInt(part, 10) || 0)
+	for ( let i = 0; i < Math.max(pa.length, pb.length); i++ ) {
+		const diff = (pa[i] ?? 0) - (pb[i] ?? 0)
+		if ( diff ) return diff
+	}
+	return 0
+}
+
+/**
+ * Convert `_stats.systemId` sw5e → dnd5e, and raise a missing or older
+ * `_stats.systemVersion` to the target. A newer version is never lowered and is not a
+ * change: Foundry's server stamps the running dnd5e version on every write, so lowering
+ * it would rewrite every document on every migration.
+ */
 function normalizeSystemStats(data, { targetSystemVersion=TARGET_DND5E_VERSION }={}) {
 	if ( !isObjectLike(data?._stats) ) return false
 	let changed = false
@@ -539,7 +591,9 @@ function normalizeSystemStats(data, { targetSystemVersion=TARGET_DND5E_VERSION }
 		data._stats.systemId = "dnd5e"
 		changed = true
 	}
-	if ( data._stats.systemId === "dnd5e" && data._stats.systemVersion !== targetSystemVersion ) {
+	const version = data._stats.systemVersion
+	const missing = (version === undefined) || (version === null) || (version === "")
+	if ( data._stats.systemId === "dnd5e" && (missing || compareSystemVersions(version, targetSystemVersion) < 0) ) {
 		data._stats.systemVersion = targetSystemVersion
 		changed = true
 	}
@@ -842,13 +896,20 @@ export function normalizePhysicalItemRarities(item) {
 	return changed
 }
 
-export function normalizeDnd5eItemSource(item, { targetSystemVersion=TARGET_DND5E_VERSION }={}) {
+/**
+ * @param {object} item
+ * @param {object} [options]
+ * @param {string} [options.targetSystemVersion]
+ * @param {boolean} [options.toolIndexMirrors=true]  Write the pack-only tool index mirrors.
+ *   World migration passes false.
+ */
+export function normalizeDnd5eItemSource(item, { targetSystemVersion=TARGET_DND5E_VERSION, toolIndexMirrors=true }={}) {
 	if ( !item?.system ) return false
 
 	let changed = false
 	changed = normalizeLegacyItemActivities(item) || changed
 	changed = normalizeLegacyItemAdvancement(item) || changed
-	changed = normalizeLegacyToolShape(item) || changed
+	changed = normalizeLegacyToolShape(item, { toolIndexMirrors }) || changed
 	changed = normalizeLegacyWeaponPromptDefaults(item) || changed
 	changed = normalizeLegacyManeuverPromptDefaults(item) || changed
 	changed = normalizeLegacyManeuverSourceClass(item) || changed
@@ -894,7 +955,11 @@ export function normalizeLegacyMasterItemSource(item) {
 			item.system.type.value = legacyFeatLike.value
 			item.system.type.subtype = legacyFeatLike.subtype ?? ""
 			changed = true
-		} else if ( ["maneuver", "sw5e.maneuver"].includes(item.type) || normalizedType === "maneuver" ) {
+		} else if (
+			(item.type !== "sw5e-module.maneuver")
+			&& (["maneuver", "sw5e.maneuver"].includes(item.type) || normalizedType === "maneuver")
+		) {
+			// A current sw5e-module.maneuver also ends in "maneuver"; only a real conversion is a change.
 			item.type = "sw5e-module.maneuver"
 			changed = true
 		}

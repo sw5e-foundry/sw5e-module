@@ -158,7 +158,27 @@ export function migrateBlasterLegacyUsesSpent(itemData, updateData) {
 }
 
 /**
+ * Whether a managed blaster has already been set up for magazine tracking: it stores a
+ * maximum, or some activity has a consumption target. Compendium blasters, blasters an
+ * earlier migration converted, and blasters a GM configured all qualify. Unconverted
+ * legacy blasters (dnd5e 4.x era) have neither, although they keep the same legacy
+ * `flags.sw5e` reload and property flags as current compendium blasters.
+ * @param {object} itemData
+ * @returns {boolean}
+ */
+export function isConfiguredBlasterItemData(itemData) {
+	const max = itemData?.system?.uses?.max;
+	if ( (max !== undefined) && (max !== null) && (`${max}`.trim() !== "") ) return true;
+	const activities = itemData?.system?.activities;
+	if ( !activities || (typeof activities !== "object") ) return false;
+	return Object.values(activities).some(hasConsumptionTargets);
+}
+
+/**
  * World migration entry point for managed blaster weapons.
+ * Only an unconfigured legacy blaster is converted. A configured blaster keeps its
+ * capacity and consumption exactly as stored, including a maximum of zero, a cleared
+ * maximum and removed or custom consumption, so a repeated run writes nothing.
  * @param {object} itemData
  * @param {object} updateData
  * @returns {object}
@@ -166,14 +186,17 @@ export function migrateBlasterLegacyUsesSpent(itemData, updateData) {
 export function migrateBlasterWeaponData(itemData, updateData) {
 	if ( !isManagedBlasterItemData(itemData) ) return updateData;
 
-	const consumptionChanged = applyBlasterItemUsesConsumption(itemData);
-	if ( consumptionChanged && itemData.system?.activities ) {
-		updateData["system.activities"] = foundry.utils.deepClone(itemData.system.activities);
-	}
-
-	const usesMax = itemData?.system?.uses?.max;
-	if ( usesMax != null && usesMax !== "" && updateData["system.uses.max"] == null ) {
-		updateData["system.uses.max"] = String(usesMax);
+	if ( !isConfiguredBlasterItemData(itemData) ) {
+		const storedMax = itemData?.system?.uses?.max;
+		const consumptionChanged = applyBlasterItemUsesConsumption(itemData);
+		if ( consumptionChanged && itemData.system?.activities ) {
+			updateData["system.activities"] = foundry.utils.deepClone(itemData.system.activities);
+		}
+		// Write the maximum only when the conversion changed it.
+		const usesMax = itemData?.system?.uses?.max;
+		if ( (usesMax != null) && (usesMax !== "") && (usesMax !== storedMax) && (updateData["system.uses.max"] == null) ) {
+			updateData["system.uses.max"] = String(usesMax);
+		}
 	}
 
 	migrateBlasterLegacyUsesSpent(itemData, updateData);
