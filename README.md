@@ -15,6 +15,8 @@ Implementation of the **Star Wars 5e** ruleset as a module for **dnd5e**.
 | dnd5e | **exactly 6.1.1** (minimum, verified, and maximum) |
 | lib-wrapper | minimum and verified **1.13.5.1** |
 
+dnd5e **6.1.2** is a development test target only. To test on it, developers raise the dnd5e maximum to **6.1.2** in a local, uncommitted copy of `module.json`; the repository's manifest and the published 2.x manifests keep maximum **6.1.1**. 6.1.2 is not verified.
+
 The **2.x** release line is Foundry **14**-oriented and does **not** claim Foundry **13** compatibility. Published SW5E **1.4.4** is the current stable release for Foundry v13 / dnd5e 5.2.5.
 
 > [!IMPORTANT]
@@ -24,7 +26,7 @@ The **2.x** release line is Foundry **14**-oriented and does **not** claim Found
 > - **Contributors** should use the active development branch for pull requests
 > - Before installing or updating, always review the current **Release Notes** and `CHANGELOG.md` for compatibility and breaking changes
 >
-> SW5e **2.0.0** is prepared on the Foundry 14 development line and is **not** publicly installable until a separate ship authorization publishes it.
+> SW5e **2.x** (2.0.0 through 2.0.4) is published on GitHub Releases as **prereleases** for the Foundry 14 line. The latest-release manifest URL below still installs the stable **1.4.4**.
 
 ## Documentation
 
@@ -67,9 +69,9 @@ That URL points to the latest stable release, currently SW5E **1.4.4** for Found
 
 The tested path is published SW5E **1.4.4** to **2.0.0-prerelease.1** on Foundry **14.370** with dnd5e exactly **6.1.1** and lib-wrapper **1.13.5.1**. This was not a verified direct upgrade from **1.4.3**, and it was not run on Foundry **14.371**.
 
-**2.0.3 Alpha** is the upcoming line. It is not the **2.0.0-prerelease.1** package that passed the upgrade above, and a built 2.0.3 ZIP has not passed that test. It is not downloadable from GitHub Releases. The stable manifest above still installs **1.4.4**.
+**2.0.3** (2026-12-02) and **2.0.4** (2026-12-04) are published prereleases on GitHub Releases. Neither is the **2.0.0-prerelease.1** package that passed the upgrade above, and neither published ZIP has passed that test. The stable manifest above still installs **1.4.4**.
 
-Back up every world. Upgrade a copy. Leave the live campaign closed until that copy succeeds. The prerelease is not published. The stable manifest above installs the stable release, not this prerelease. The 2026-11-30 package note is in `CHANGELOG.md`.
+Back up every world. Upgrade a copy. Leave the live campaign closed until that copy succeeds. The **2.0.0-prerelease.1** package itself is not published. The stable manifest above installs the stable release, not this prerelease. The 2026-11-30 package note is in `CHANGELOG.md`.
 
 1. Back up the live world and keep that backup. Copy the published SW5E 1.4.4 world. Do the rest of these steps on the copy.
 2. Use Foundry **14.370**, dnd5e **exactly 6.1.1**, and lib-wrapper **1.13.5.1**.

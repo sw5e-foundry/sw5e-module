@@ -2,19 +2,15 @@
 
 This guide is for contributors working directly in the `sw5e-module` repository. It explains where the important parts of the module live, how local changes flow into Foundry, and which files matter most when you need to debug or extend the project.
 
-If you need a simpler setup-first walkthrough, start with [Local Setup And Workflow](./local-setup.md). This document is the more technical companion for developers.
+If you need a simpler setup-first walkthrough, start with the wiki's [Local Setup and Workflow](https://github.com/sw5e-foundry/sw5e-module/wiki/Local-Setup-and-Workflow). This document is the more technical companion for developers. Project workflow, Foundry development standards and QA requirements live in [`docs/process/`](./process/).
 
 ## Project Purpose
 
-`sw5e-module` is a Foundry VTT module that layers SW5E content and behavior on top of the `dnd5e` system.
+`sw5e-module` is a Foundry VTT module that layers SW5E content and behavior on top of the `dnd5e` system. It is not the legacy standalone SW5e game system.
 
-Current project targets:
+The main manifest is [`module.json`](../module.json). It defines module metadata, the entry script, loaded styles, languages, compatibility, the custom `sw5e-module.maneuver` Item type, migration thresholds and the full compendium registry. It is the authority for supported versions; at the time of writing it declares Foundry `14.367` minimum / `14.370` verified, `dnd5e` minimum and verified `6.1.1` with maximum `6.1.2`, and `lib-wrapper` `1.13.5.1`. A maximum above the verified version allows activation for testing; it is not a verified-compatibility claim. Newer Foundry or dnd5e builds used for development testing are test targets, not compatibility claims. Foundry 13 appears only as a historical migration source.
 
-- Foundry VTT `14.368` (minimum `14.367`)
-- `dnd5e` `6.0.3` (minimum `6.0.0`)
-- `lib-wrapper` `1.13.5.1`
-
-The main manifest is [`module.json`](../module.json). It defines module metadata, the entry script, loaded styles, languages, and the full compendium registry.
+In a checkout, `module.json` `version` is the placeholder `#{VERSION}#`; the release workflow substitutes the real version.
 
 ## Repo Map
 
@@ -28,17 +24,18 @@ The repository is split between runtime code, UI assets, and compendium source d
 | [`scripts/templates.mjs`](../scripts/templates.mjs) | Registers and preloads Handlebars partials |
 | [`scripts/settings.mjs`](../scripts/settings.mjs) | Module setting registration |
 | [`scripts/migration.mjs`](../scripts/migration.mjs) | World migration entrypoints used on `ready` |
-| [`applications/`](../applications/) | Standalone custom application code |
 | [`templates/`](../templates/) | Handlebars templates and sheet fragments |
-| [`styles/`](../styles/) | Module CSS |
+| [`styles/`](../styles/) | LESS sources (`styles/less/module.less` entry) and the generated, tracked `styles/module.css` |
 | [`languages/`](../languages/) | Localization files |
 | [`icons/`](../icons/) | Pack and UI art assets |
-| [`packs/_source/`](../packs/_source/) | Editable compendium JSON source files |
+| [`packs/_source/`](../packs/_source/) | Editable compendium source, one YAML file per document (`_folder.yml` for folders) |
 | [`packs/`](../packs/) | Generated Foundry compendium databases; do not edit by hand |
 | [`utils/packs.mjs`](../utils/packs.mjs) | Pack build, clean, and unpack pipeline |
 | [`.github/workflows/main.yml`](../.github/workflows/main.yml) | Release packaging workflow |
 | [`README.md`](../README.md) | User-facing overview plus basic local dev notes |
-| [`docs/local-setup.md`](./local-setup.md) | Setup and troubleshooting walkthrough for routine local work |
+| [`CHANGELOG.md`](../CHANGELOG.md) | Release history and dated addenda |
+| [`docs/process/`](./process/) | Development workflow, Foundry development standards and QA requirements |
+| [`docs/foundry-14-1.4.3-migration-gates.md`](./foundry-14-1.4.3-migration-gates.md) | Historical migration gate record and addenda |
 
 ## Runtime Architecture
 
@@ -79,12 +76,31 @@ The patch layer in [`scripts/patch/`](../scripts/patch/) is where most feature w
 - `starship-prepare.mjs` and `starship-sheet.mjs` for starship-specific behavior and UI integration
 - `packs.mjs` and `proficiency.mjs` for post-load pack and proficiency behavior
 
+Advancement registration has upstream prerequisites, so verify the actual registration order in `scripts/module.mjs` before moving anything. `globalThis.sw5e` exposes migration, chassis, installed-mod effects, augmentation, customization, deployment and importer members; inspect callers before changing them, and do not assume they are stable public APIs.
+
+### Subsystem map
+
+Starting points, not an exhaustive tree. Trace actual calls before planning a change.
+
+| Subsystem | Starting files |
+| --- | --- |
+| Configuration, models, wrappers | `scripts/patch/config.mjs`, `scripts/patch/dataModels.mjs`, `scripts/patch/addHooks.mjs` |
+| Powers and recovery | `scripts/patch/powercasting.mjs`, `scripts/patch/force-recovery.mjs`, `scripts/patch/ideal-of-the-tranquil.mjs` |
+| Maneuvers and advancement | `scripts/patch/maneuver.mjs`, `scripts/patch/item-choice-advancement.mjs`, `scripts/patch/proficiency.mjs`, `scripts/proficiency-utils.mjs` |
+| Equipment | `scripts/patch/properties.mjs`, `scripts/patch/equippable-attunement.mjs`, `scripts/patch/blaster-reload.mjs`, `scripts/patch/blaster-ammo-ux.mjs`, `scripts/patch/medpac.mjs` |
+| Chassis and customizations | `scripts/chassis.mjs`, `scripts/installed-mod-effects.mjs`, `scripts/augmentations.mjs`, `scripts/droid-customizations.mjs` and their apps |
+| Starships | `scripts/patch/starship-create.mjs`, `starship-prepare.mjs`, `starship-sheet.mjs`, `starship-movement.mjs`, `starship-activity.mjs`, `starship-weapon-facing.mjs` (all in `scripts/patch/`); `scripts/starship-data.mjs` and the `scripts/starship-*` combat and resource helpers |
+| Character integrations | `scripts/character-importer.mjs`, `scripts/character-deployments.mjs`, `scripts/patch/character-deployment-sheet.mjs`, `scripts/patch/character-sheet-tab-navigation.mjs`, `scripts/patch/special-traits-sheet.mjs` |
+| Migration and identity | `scripts/migration.mjs`, `scripts/migration-identity.mjs`, `scripts/module-support.mjs`, `scripts/dnd5e-source-normalization.mjs` |
+| Other | `scripts/patch/variantRules.mjs`, `scripts/patch/packs.mjs`, `scripts/sw5e-activity-trigger.mjs`, `scripts/dev/character-features-diagnostics.mjs` |
+
+The `powers-maneuvers` pack holds both `sw5e-module.maneuver` Items and native `spell` Items. `module.json` is the authority for pack IDs and document types.
+
 ## UI And Template Layer
 
 If a change is visible on a sheet, item form, or custom dialog, you will usually be working in one or more of these locations:
 
-- [`applications/checkbox-select.mjs`](../applications/checkbox-select.mjs) for the custom checkbox selection app
-- [`templates/checkbox-select.hbs`](../templates/checkbox-select.hbs) for that app's markup
+- [`scripts/augmentations-app.mjs`](../scripts/augmentations-app.mjs) and [`scripts/droid-customizations-app.mjs`](../scripts/droid-customizations-app.mjs) for the custom applications
 - [`templates/items/details/details-maneuver.hbs`](../templates/items/details/details-maneuver.hbs) and related maneuver templates for maneuver-specific item sheet UI
 - [`templates/starship-sheet-layer.hbs`](../templates/starship-sheet-layer.hbs) and related `templates/starship-sidebar-*.hbs` / `templates/starship-warnings-dialog.hbs` for starship sheet extensions
 - [`templates/powercasting-sheet-tracker.hbs`](../templates/powercasting-sheet-tracker.hbs) for powercasting UI
@@ -99,7 +115,7 @@ The most important repo rule is:
 - edit `packs/_source/`
 - build into `packs/`
 
-[`packs/_source/`](../packs/_source/) contains editable JSON source files. [`packs/`](../packs/) contains generated LevelDB compendium data used by Foundry. The generated `packs/` directory is intentionally ignored by git, except for the source subtree.
+[`packs/_source/`](../packs/_source/) contains editable YAML source files. [`packs/`](../packs/) contains generated LevelDB compendium data used by Foundry. The generated `packs/` directory is intentionally ignored by git, except for the source subtree.
 
 Do not hand-edit files under `packs/`. If you change compendium content and do not rebuild, Foundry will continue using stale generated data.
 
@@ -107,18 +123,19 @@ Do not hand-edit files under `packs/`. If you change compendium content and do n
 
 The build process in this repo is mostly about compendium packaging, not asset bundling.
 
-Available npm scripts from [`package.json`](../package.json):
+Available npm scripts from [`package.json`](../package.json) (confirm them at your revision before running):
 
-- `npm install`
-  Installs dependencies and automatically runs `npm run build:db` afterward.
-- `npm run build`
-  Alias for `npm run build:db`.
-- `npm run build:db`
-  Compiles `packs/_source/` JSON into Foundry-ready compendia in `packs/`.
-- `npm run build:json`
-  Extracts built compendia back into JSON under `packs/_source/`.
-- `npm run build:clean`
-  Cleans and normalizes source pack data.
+| Command | Purpose / caution |
+| --- | --- |
+| `npm ci` | Installs locked dependencies; `postinstall` then runs `build:styles` and `build:db`. Use `npm ci --ignore-scripts` to install without building. |
+| `npm run lint` | `utils/lint-types.mjs` syntax and JSON checks |
+| `npm run build:styles` | Compiles LESS into the tracked `styles/module.css` |
+| `npm run build:db` | Compiles `packs/_source/` into Foundry compendia in `packs/`. Stop Foundry first; it locks the pack databases. |
+| `npm run build` | `lint`, then `build:styles`, then `build:db` |
+| `npm run compile` | `build:styles`, then `build:db` |
+| `npm run build:json` / `build:source` / `extract` | Extracts built packs back into `packs/_source/` as YAML (`.yml`, despite the command name); can rewrite source data, so inspect before use |
+| `npm run build:clean` | Cleans and normalizes source pack data; can rewrite source data |
+| `npm run import:books` / `import:books:dry` | Journal import and its dry run; inspect effects before running |
 
 Targeted commands are also supported:
 
@@ -131,8 +148,13 @@ The implementation lives in [`utils/packs.mjs`](../utils/packs.mjs). That script
 - parses the `package [action] [pack] [entry]` CLI
 - cleans and normalizes source data before writing output
 - converts legacy SW5E data shapes into current `dnd5e`-compatible forms
-- compiles JSON into ClassicLevel databases under `packs/`
-- extracts built pack data back into JSON when needed
+- applies grant-reference corrections, NPC weapon backfill, starship and custom-bonus transformations
+- compiles source into ClassicLevel databases under `packs/`
+- extracts built pack data back into source files when needed
+
+### Tests
+
+Tests are standalone Node scripts, mostly `utils/test-*.mjs` plus a few nested suites under `utils/`. There is no `npm test`; run one file at a time with `node utils/test-<name>.mjs`. They are offline checks: a passing Node test does not establish behavior in a running Foundry and does not close a migration gate. A few tests need local inputs that are not in the repository (a Foundry install path via `FOUNDRY_VTT_APP`, or the untracked `ai/` sources) and fail or skip without them; record those as environment results, not product passes. `classic-level` uses a native binding, so do not assume it works on every platform. See [`docs/process/QUALITY_ASSURANCE.md`](./process/QUALITY_ASSURANCE.md) for evidence requirements.
 
 ## Common Change Routing
 
@@ -145,7 +167,7 @@ Use this as a quick "where should I start?" reference.
 | Module startup flow | [`scripts/module.mjs`](../scripts/module.mjs) |
 | Template preloading | [`scripts/templates.mjs`](../scripts/templates.mjs) |
 | Module settings | [`scripts/settings.mjs`](../scripts/settings.mjs) |
-| Custom dialog/application behavior | [`applications/`](../applications/) |
+| Custom dialog/application behavior | `scripts/*-app.mjs` and the related `scripts/*-browser.mjs` |
 | Sheet layout or injected markup | [`templates/`](../templates/) |
 | CSS styling | [`styles/`](../styles/) |
 | Localization text | [`languages/`](../languages/) |
@@ -157,7 +179,7 @@ Use this as a quick "where should I start?" reference.
 
 ### Code, Template, Style, Or Localization Change
 
-1. Edit the relevant file in `scripts/`, `applications/`, `templates/`, `styles/`, or `languages/`.
+1. Edit the relevant file in `scripts/`, `templates/`, `styles/`, or `languages/`.
 2. Reload Foundry.
 3. Re-test the affected feature.
 
@@ -166,33 +188,43 @@ You usually do not need `npm run build:db` for code-only or template-only work.
 ### Compendium Content Change
 
 1. Edit the relevant file in `packs/_source/`.
-2. Run `npm run build:db`.
-3. Reload Foundry.
+2. Stop Foundry fully, then run `npm run build:db`.
+3. Restart Foundry (a browser reload is not enough).
 4. Open the affected compendium entry in a test world and verify the result.
+
+Updating a shipped compendium does not change copies already imported into a world.
+
+### LESS Change
+
+Edit `styles/less/`, run `npm run build:styles`, reload Foundry, and commit the regenerated `styles/module.css` with the LESS change.
 
 ### Pack Data Cleanup Or Inspection
 
-Use `npm run build:clean` when you want to normalize pack source data, or `npm run build:json` when you need to re-extract built pack content into JSON form.
+Use `npm run build:clean` when you want to normalize pack source data, or `npm run build:json` when you need to re-extract built pack content into YAML source files (`utils/packs.mjs` extracts with `yaml: true`).
 
 ## Release Process
 
-Release packaging is handled by [`.github/workflows/main.yml`](../.github/workflows/main.yml) and runs when a GitHub release is published.
+Release packaging is handled by [`.github/workflows/main.yml`](../.github/workflows/main.yml) and runs only when a GitHub release is **published**. Pushing a tag or saving a draft release does not run it. Authorization and verification requirements for releases are in [`docs/process/DEVELOPMENT_WORKFLOW.md`](./process/DEVELOPMENT_WORKFLOW.md#5-release-preparation-and-distribution).
 
 At a high level, the workflow:
 
 1. checks out the repository
 2. extracts the version from the release tag
-3. replaces placeholder values in [`module.json`](../module.json)
-4. runs `npm ci`
+3. replaces placeholder values in [`module.json`](../module.json) (`#{VERSION}#` and the manifest and download URLs)
+4. runs `npm ci` on Node 18 (which also runs `postinstall`)
 5. runs `npm run build:db`
 6. creates `module.zip`
-7. uploads `module.json` and `module.zip` to the release
+7. checks that the archive contains the theme assets (`assets/ui/parchments/sw5e-light-parchment.png`, `assets/ui/parchments/sw5e-dark-parchment.png`, `assets/ui/SW5e-logo2.svg`)
+8. uploads `module.json` and `module.zip` to the release
+
+The workflow does not run the Node tests or any Foundry runtime check.
 
 The release archive includes:
 
 - `module.json`
 - `README.md`
 - `LICENSE`
+- `assets/`
 - `applications/`
 - `icons/`
 - `languages/`
@@ -201,7 +233,17 @@ The release archive includes:
 - `styles/`
 - `templates/`
 
-The editable `packs/_source/` files are excluded from the release archive. Release artifacts ship built pack data, not the raw authoring source.
+The workflow still lists `applications/`, which no longer exists in the repository. The editable `packs/_source/` files and `*.psd` files are excluded from the release archive. Release artifacts ship built pack data, not the raw authoring source.
+
+The manifest URL in released packages is `https://github.com/sw5e-foundry/sw5e-module/releases/latest/download/module.json`, which follows GitHub's latest non-prerelease release. Tag-specific assets are at `/releases/download/<tag>/module.json` and `/releases/download/<tag>/module.zip`. Verify which release a link resolves to before sharing it.
+
+## Migration
+
+`module.json` `flags.needsMigrationVersion` (currently `2.0.0`) and `flags.compatibleMigrationVersion` (currently `0`) drive the world migration decision in [`scripts/migration.mjs`](../scripts/migration.mjs) (`evaluateMigrationRequirement` / `needsMigration`). For a GM, a world whose stored `moduleMigrationVersion` already meets the threshold is "already current" and is skipped; an empty, unstamped world is stamped without migrating (except from a checkout). Otherwise `migrateWorld` waits for the upstream dnd5e migration barrier (`scripts/dnd5e-migration-barrier.mjs`) and writes the stamp only after a fully clean run. A blocked run, or one that completes with document-level errors, leaves the stamp unchanged, so the migration runs again on the next GM load.
+
+From a checkout, the `#{VERSION}#` placeholder stops the stamp from being written when a migration runs, so a world below the threshold migrates again on every GM load. It does not force migration for a world that is already current. Don't replace the placeholder or lower stamps to test migration; stamp persistence and second-load behavior need a genuinely versioned package.
+
+Legacy `sw5e` and current `sw5e-module` identities, settings namespaces, custom types and compendium references are distinct; `scripts/module-support.mjs` and `scripts/migration-identity.mjs` handle both. The historical gate record is [`foundry-14-1.4.3-migration-gates.md`](./foundry-14-1.4.3-migration-gates.md); add dated addenda rather than rewriting it. Migration design and test requirements are in [`docs/process/FOUNDRY_DEVELOPMENT.md`](./process/FOUNDRY_DEVELOPMENT.md#8-migration-design-and-diagnostics) and [`docs/process/QUALITY_ASSURANCE.md`](./process/QUALITY_ASSURANCE.md#4-migration-and-recovery).
 
 ## Project-Specific Conventions And Gotchas
 
@@ -216,9 +258,10 @@ The editable `packs/_source/` files are excluded from the release archive. Relea
 For a fast orientation, read these files in order:
 
 1. [`README.md`](../README.md)
-2. [`docs/local-setup.md`](./local-setup.md)
+2. The wiki's [Local Setup and Workflow](https://github.com/sw5e-foundry/sw5e-module/wiki/Local-Setup-and-Workflow)
 3. [`module.json`](../module.json)
 4. [`scripts/module.mjs`](../scripts/module.mjs)
 5. [`utils/packs.mjs`](../utils/packs.mjs)
+6. [`docs/process/`](./process/) before planning a change
 
 That sequence gives you the quickest overview of what the module is, how it loads, and how content is built.

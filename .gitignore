@@ -23,10 +23,11 @@ node_modules/
 # Dev Files
 _audit_dnd525/
 .cursor/
-CLAUDE.MD 
-docs/
+# New files under docs/ stay local unless deliberately shared; tracked docs are unaffected.
+# docs/process/ holds the shared governing documents.
+docs/*
+!docs/process/
 ai/
-AGENTS.md
 
 # Local regenerable HGTTG PDF art cache (utils/source-hgttg-pdf-art.mjs)
 utils/.hgttg-pdf-art-cache/

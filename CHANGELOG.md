@@ -1,8 +1,8 @@
 ## Changelog
 
-### [2.0.4 Alpha] — unreleased
+### [2.0.4 Alpha] 2026-12-04
 
-Not tagged. Not published.
+Published prerelease: https://github.com/sw5e-foundry/sw5e-module/releases/tag/2.0.4. Tag `2.0.4` is `cfe128635`. (Status corrected 2026-12-15 from the GitHub release object; this entry previously said "Not tagged. Not published.")
 
 #### Fixed
 
@@ -44,11 +44,24 @@ The published GitHub notes name only pull requests #76, #77, #80, and #81. The t
 
 The 1.4.4 upgrade passed on Foundry **14.370** and dnd5e **exactly 6.1.1** with package `2.0.0-prerelease.1`. That package has the same migration behavior now in this tag. The published 2.0.2 ZIP was not the artifact that passed. This is not Foundry **14.371** coverage and not a verified direct upgrade from published SW5E **1.4.3**.
 
-### [2.0.0] — pending publication
+### [2.0.1] 2026-09-03
 
-**Status:** Local release candidate prepared on branch `v.next-2.X.X`. **Not tagged. Not published. Not installable from GitHub Releases until a separate ship authorization.**
+Published prerelease (2.0.1 Alpha): https://github.com/sw5e-foundry/sw5e-module/releases/tag/2.0.1. Tag `2.0.1` is `5303dce46`. The published release notes say: "Fix for advancements and activities being wiped upon migration."
 
-**Release line:** First stable **2.x** release. Foundry **14**-oriented. Does **not** claim Foundry 13 compatibility.
+#### Shipped
+
+The range `2.0.0...2.0.1` contains:
+
+- Legacy advancement ID migration fix ([#75](https://github.com/sw5e-foundry/sw5e-module/pull/75), `c13139e40`).
+- World migration serializes Item source data, so Foundry 14 full-source writes no longer empty advancements or activities (`5303dce46`). That commit recorded the fix under `[2.0.0]` → *Fixed* below, with copied-world runtime validation pending.
+
+(Section added 2026-12-15 from the GitHub release object and the tag history. No 2.0.1 section existed before.)
+
+### [2.0.0] 2026-08-29
+
+**Status:** Published prerelease (2.0.0 Alpha): https://github.com/sw5e-foundry/sw5e-module/releases/tag/2.0.0. Tag `2.0.0` is `9e9651be2`. (Status corrected 2026-12-15 from the GitHub release object. This section was written before tagging and said: "Local release candidate prepared on branch `v.next-2.X.X`. Not tagged. Not published. Not installable from GitHub Releases until a separate ship authorization." The rest of the section, including its addenda, is unchanged.)
+
+**Release line:** First **2.x** release, published as a **prerelease** (2.0.0 Alpha), not a stable release. (Corrected 2026-12-15; this line previously said "First stable 2.x release".) Foundry **14**-oriented. Does **not** claim Foundry 13 compatibility.
 
 **Q-09 note:** Historical `[1.4.0]` changelog material below remains the Foundry **13** / dnd5e **5.2.5** development record. Public GitHub tags/releases `1.4.0`–`1.4.3` belong to that 1.x line and are preserved as published history. This `2.0.0` section covers the Foundry 14 / dnd5e 5.3.3 compatibility line and must not be read as a renumbering of `1.4.0`.
 
