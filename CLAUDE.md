@@ -91,6 +91,19 @@ Use ECC's installed skills, agents and hooks for general engineering; where an E
 - [`docs/developer-guide.md`](docs/developer-guide.md): repo map, subsystem map, scripts, tests, release mechanics and migration behavior.
 - [`docs/platform/README.md`](docs/platform/README.md): cited, version-specific Foundry/dnd5e reference (index first, then one page; the `foundry-platform` skill routes to it). Reference only; it authorizes nothing.
 
+### Review agents and routing (DOIA, SAFO)
+
+Claude Code leads and orchestrates, ECC is the engineering toolkit, ChatGPT stays the independent reviewer of record, and the maintainer decides (DEVELOPMENT_WORKFLOW §1–2). DOIA and SAFO are optional supplements. When either is unavailable, follow the workflow above without it. No step depends on them.
+
+- **DOIA** project agents in `.claude/agents/` (packs as skills: `pack-review-protocol`, `pack-threat-model`, `pack-gha-security-dast`) are an internal pre-review and adversarial-assessment layer, dispatched by Claude before work goes to GPT review. Choose by risk, never "all of them":
+  - LOW (docs, localization, formatting, isolated fixes): ECC only.
+  - MEDIUM (features, sheet/data-model changes, refactors): at most one DOIA agent whose lane applies.
+  - HIGH (world migrations and data integrity, powercasting and other game-rule calculations, the pack build pipeline, `.github/workflows`, release mechanics): `adversarial-reviewer` with `pack-review-protocol`, plus one specialist. Use `researcher` for rules/API citations, `devops-engineer` + `pack-gha-security-dast` for workflows, and `cybersecurity-blue` + `pack-threat-model` for trust boundaries.
+  - Use `assessor` (any tier) when evidence completeness, acceptance criteria or compliance with the approved plan needs evaluating.
+- **Briefs** name the base and head, scope, tier and packs, and ask the reviewer for unsupported assumptions, missing tests and potential regressions. Each finding gives its evidence, file:line references and a recommended remediation, and is labelled either **verified defect** (reproduced or directly shown) or **potential concern**. Report findings in the evidence report as P0–P3, marked Claude-dispatched rather than independent verification.
+- **Limits.** At most two DOIA rounds, then the maintainer decides. No Opus subagents without the maintainer's OK. Subagents never dispatch subagents. Only `assessor` (Read, Grep, Glob, Skill) and `researcher` (Read, Grep, Glob, WebFetch, WebSearch) lack Bash and write tools. `adversarial-reviewer`, `cybersecurity-blue` and `devops-engineer` have Bash, so "no edits" is an instruction for them, not an enforced restriction; `.claude/settings.json` permission rules still apply.
+- **SAFO** (routing and work tracking) does not run on native Windows. Its configuration is kept outside the repository and its recommendations are advisory only.
+
 ## Safety Rules
 
 - Never launch a world, start or force a migration, or build compendiums without the maintainer's explicit authorization for that step.

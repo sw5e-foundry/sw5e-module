@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "ask": [
+      "Bash(git add *)", "Bash(git commit *)", "Bash(git checkout *)", "Bash(git switch *)", "Bash(git branch *)",
+      "Bash(git reset *)", "Bash(git restore *)", "Bash(git stash *)", "Bash(git merge *)", "Bash(git rebase *)",
+      "Bash(git tag *)", "Bash(git clean *)", "Bash(git worktree *)",
+      "PowerShell(git add *)", "PowerShell(git commit *)", "PowerShell(git checkout *)", "PowerShell(git switch *)",
+      "PowerShell(git branch *)", "PowerShell(git reset *)", "PowerShell(git restore *)", "PowerShell(git stash *)",
+      "PowerShell(git merge *)", "PowerShell(git rebase *)", "PowerShell(git tag *)", "PowerShell(git clean *)",
+      "PowerShell(git worktree *)",
+      "Bash(npm install*)", "Bash(npm ci*)", "Bash(npm update*)", "Bash(npm uninstall*)", "Bash(npm rebuild*)",
+      "Bash(npm run build*)", "Bash(npm run extract*)", "Bash(npm run import*)",
+      "PowerShell(npm install*)", "PowerShell(npm ci*)", "PowerShell(npm update*)", "PowerShell(npm uninstall*)",
+      "PowerShell(npm rebuild*)", "PowerShell(npm run build*)", "PowerShell(npm run extract*)", "PowerShell(npm run import*)",
+      "Bash(node utils/apply-*)", "Bash(node utils/remediate-*)", "Bash(node utils/fix-*)", "Bash(node utils/migrate-*)",
+      "PowerShell(node utils/apply-*)", "PowerShell(node utils/remediate-*)", "PowerShell(node utils/fix-*)",
+      "PowerShell(node utils/migrate-*)",
+      "mcp__plugin_ecc_chrome-devtools__evaluate_script",
+      "mcp__plugin_ecc_chrome-devtools__handle_dialog",
+      "mcp__plugin_ecc_chrome-devtools__navigate_page",
+      "mcp__plugin_ecc_chrome-devtools__new_page"
+    ],
+    "deny": [
+      "Bash(git push)", "Bash(git push *)", "PowerShell(git push)", "PowerShell(git push *)",
+      "Bash(git -C * push)", "Bash(git -C * push *)", "PowerShell(git -C * push)", "PowerShell(git -C * push *)",
+      "Bash(git -c * push)", "Bash(git -c * push *)", "PowerShell(git -c * push)", "PowerShell(git -c * push *)",
+      "Bash(git --git-dir* push*)", "Bash(git --work-tree* push*)",
+      "PowerShell(git --git-dir* push*)", "PowerShell(git --work-tree* push*)",
+      "Bash(bash -c *git push*)", "Bash(sh -c *git push*)",
+      "PowerShell(pwsh * *git push*)", "PowerShell(powershell * *git push*)",
+      "PowerShell(cmd /c *git push*)", "PowerShell(cmd.exe /c *git push*)", "PowerShell(Start-Process * *git push*)",
+      "Bash(npm publish)", "Bash(npm publish *)", "PowerShell(npm publish)", "PowerShell(npm publish *)",
+      "mcp__plugin_ecc_chrome-devtools__upload_file",
+      "mcp__plugin_ecc_chrome-devtools__install_extension",
+      "mcp__plugin_ecc_chrome-devtools__mock_network",
+      "mcp__plugin_ecc_chrome-devtools__configure_webauthn"
+    ]
+  }
+}
