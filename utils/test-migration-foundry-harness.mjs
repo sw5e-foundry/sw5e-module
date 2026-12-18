@@ -523,10 +523,37 @@ function createCollection(docs=[]) {
 	};
 }
 
+/**
+ * World setting storage shaped like Foundry 14's WorldSettings (client/documents/collections/world-settings.mjs).
+ * It is a WorldCollection keyed by Setting document _id: get(id) finds nothing for a "namespace.key" string.
+ * Look a setting up by key with getSetting(key, user=null) or getItem(key, user).
+ * @param {() => Array<{key: string, value: any, user?: string|null}>} readRecords  Current stored records.
+ */
+export function createMockWorldSettings(readRecords) {
+	const ids = new Map();
+	const documents = () => readRecords().map(({ key, value, user=null }) => {
+		const identity = `${key}|${user ?? ""}`;
+		if ( !ids.has(identity) ) ids.set(identity, `MockSetting${String(ids.size).padStart(6, "0")}`);
+		const id = ids.get(identity);
+		return { id, _id: id, key, user, value };
+	});
+	return {
+		get size() { return documents().length; },
+		get contents() { return documents(); },
+		get(id) { return documents().find(doc => doc.id === id); },
+		has(id) { return documents().some(doc => doc.id === id); },
+		find(fn) { return documents().find(fn); },
+		getSetting(key, user=null) { return documents().find(s => (s.key === key) && (s.user === user)); },
+		getItem(key, user) { return this.getSetting(key, user)?.value ?? null; }
+	};
+}
+
 export function installMigrationTestHarness({
 	moduleVersion="1.4.1",
 	needsMigrationVersion="1.3.6",
+	compatibleMigrationVersion="1.0.0",
 	moduleMigrationVersion="",
+	legacyModuleMigrationVersion="",
 	dnd5eMigrationVersion="6.0.0",
 	actors=[],
 	items=[],
@@ -543,12 +570,23 @@ export function installMigrationTestHarness({
 	if ( moduleMigrationVersion !== "" && moduleMigrationVersion != null ) {
 		settingsStore["sw5e-module.moduleMigrationVersion"] = moduleMigrationVersion;
 	}
+	if ( legacyModuleMigrationVersion !== "" && legacyModuleMigrationVersion != null ) {
+		settingsStore["sw5e.moduleMigrationVersion"] = legacyModuleMigrationVersion;
+	}
+	// Registered by scripts/settings.mjs in both namespaces, with default "".
+	const registeredDefaults = {
+		"sw5e-module.moduleMigrationVersion": "",
+		"sw5e.moduleMigrationVersion": ""
+	};
+	const worldSettings = createMockWorldSettings(
+		() => Object.entries(settingsStore).map(([key, value]) => ({ key, value }))
+	);
 	const notifications = [];
 	const module = {
 		id: "sw5e-module",
 		version: moduleVersion,
 		active: true,
-		flags: { needsMigrationVersion, compatibleMigrationVersion: "1.0.0" }
+		flags: { needsMigrationVersion, compatibleMigrationVersion }
 	};
 	const game = {
 		user: { isGM: true },
@@ -575,19 +613,13 @@ export function installMigrationTestHarness({
 		},
 		settings: {
 			storage: {
-				get() {
-					return {
-						get(key) {
-							if ( !(key in settingsStore) ) return undefined;
-							return { value: settingsStore[key] };
-						}
-					};
-				}
+				get(scope) { return scope === "world" ? worldSettings : undefined; }
 			},
 			get(ns, key) {
 				const full = `${ns}.${key}`;
 				if ( !(full in settingsStore) ) {
 					if ( `${ns}.${key}` === "dnd5e.systemMigrationVersion" ) return "";
+					if ( full in registeredDefaults ) return registeredDefaults[full];
 					throw new Error(`${full} is not a registered game setting`);
 				}
 				return settingsStore[full];

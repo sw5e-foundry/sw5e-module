@@ -25,8 +25,13 @@ function getWorldSettingsStorage() {
 	return getGame()?.settings?.storage?.get?.("world") ?? null;
 }
 
+// WorldSettings is keyed by Setting document _id; a setting is found by its "namespace.key" with getSetting.
+function getStoredWorldSetting(namespace, key) {
+	return getWorldSettingsStorage()?.getSetting?.(`${namespace}.${key}`) ?? null;
+}
+
 export function hasStoredWorldSetting(namespace, key) {
-	return Boolean(getWorldSettingsStorage()?.get(`${namespace}.${key}`));
+	return Boolean(getStoredWorldSetting(namespace, key));
 }
 
 export function getModuleSettingValue(key, fallback) {
@@ -38,7 +43,7 @@ export function getModuleSettingValue(key, fallback) {
 		try {
 			return cloneData(game.settings.get(namespace, key));
 		} catch {
-			const value = getWorldSettingsStorage()?.get(`${namespace}.${key}`)?.value;
+			const value = getStoredWorldSetting(namespace, key)?.value;
 			return value ?? cloneData(fallback);
 		}
 	}
