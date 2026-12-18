@@ -1,12 +1,12 @@
 ---
 topic: migration-compatibility-matrix
-inspected: { foundry: "14.371", dnd5e: "6.1.2; tags 3.3.1–6.1.2 (system.json, migration.mjs names)", sw5e-module: "tags 0.1–2.0.4; HEAD 14800a36a + working tree", sw5e-system: "c79c8dbebe76, b319e59fb8ad" }
+inspected: { foundry: "14.371", dnd5e: "6.1.2; tags 3.3.1–6.1.2 (system.json, migration.mjs names)", sw5e-module: "tags 0.1–2.0.4; 14800a36a; 8484d1ac2 (F-SET-1)", sw5e-system: "c79c8dbebe76, b319e59fb8ad" }
 declared: { foundry: "14.367 min / 14.370 verified", dnd5e: "6.1.1" }
 docs_generation: v11 … v14
 last_verified: 2026-12-18
 sources:
   - the history/ pages, migrations.md (R11), version-matrix.md (destination, stable builds)
-  - utils/test-*.mjs (run 2026-12-18: evidence E-01 with the F-SET-1 working tree, E-01H at committed HEAD); one sanitized runtime record (2026-12-15, evidence E-02)
+  - utils/test-*.mjs (run 2026-12-18: evidence E-01 with the F-SET-1 working tree, E-01C at commit 8484d1ac2, E-01H at 14800a36a before the fix); one sanitized runtime record (2026-12-15, evidence E-02)
   - module.json at SW5e tags 0.1, 0.18, 1.0.0, 1.2.6, 1.2.7, 1.4.4, 2.0.1, 2.0.4; dnd5e system.json at release-3.3.1, 4.3.5, 5.1.10, 5.2.5, 5.3.3 (stage combinations)
 ---
 
@@ -19,6 +19,8 @@ sources:
 > - Offline tests run against a Node stub of Foundry and dnd5e (`utils/test-migration-foundry-harness.mjs`). An offline PASS shows SW5e's logic on a fixture. It does not show real schema cleaning, `migrateData` or persistence.
 
 **Destination** (as of 2026-12-17, see [version-matrix](version-matrix.md#migration-destination)): Foundry **14.371** + dnd5e **6.1.2** + SW5e at **`14800a36a`**. This is a local-allowance combination. The official SW5e declaration is dnd5e 6.1.1 exactly.
+
+**F-SET-1 committed (2026-12-18):** commit `8484d1ac2` fixes the legacy stamp lookup (T05). Its code differs from `14800a36a` only in `scripts/module-support.mjs` and two test files (`git diff --stat 14800a36a 8484d1ac2 -- scripts utils module.json packs templates languages`). Every status below recorded against `14800a36a` therefore holds for `8484d1ac2` too, except T05, which is given for both. The fix is verified **offline only** (E-01, E-01C). No runtime record covers it. The destination is not otherwise re-baselined here.
 
 <a id="support-scope"></a>
 ## Support scope (policy)
@@ -63,14 +65,15 @@ A runtime record supports a lineage's transformation in one of three ways. Only 
 | **Carried forward (source comparison)** | A direct observation of this lineage at an **earlier SW5e build**, applied to the destination SW5e build because a cited diff shows the relevant path unchanged | yes, always labelled "carried forward"; never a new observation |
 | **Inferred applicability** | A record of a **different lineage** or a different combination, applied by reasoning | **no**. The transformation stays `UNVERIFIED` for the row, with an `INFERRED` note naming the record. |
 
-No lineage has a direct runtime observation at the destination combination (14.371 · dnd5e 6.1.2 · SW5e `14800a36a`). E-02 is a direct observation of **one lineage-F world** at 14.371 · dnd5e 6.1.2 · SW5e `cfe12863`.
+No lineage has a direct runtime observation at the destination combination (14.371 · dnd5e 6.1.2 · SW5e `14800a36a`), or with SW5e `8484d1ac2`. E-02 is a direct observation of **one lineage-F world** at 14.371 · dnd5e 6.1.2 · SW5e `cfe12863`.
 
 ## Evidence register (plan §14.9)
 
 | ID | What | Versions | Date | Kind | Covers | Does not cover |
 | --- | --- | --- | --- | --- | --- | --- |
-| E-01 | 18 migration-related test files, run one at a time: `test-migration-{actor-delta, advancement-preservation, advancements, convergence, coordinator, embedded-preservation, operators, versioned-stamping}`, `test-dnd5e-migration-barrier`, `test-legacy-pack-preflight`, `test-artwork-migration-{payload, scene-token}`, `test-blaster-migration`, `test-image-path-migration`, `test-maneuver-formula-migration`, `test-normalize-legacy-item-advancement`, `test-starship-food-value-migration`, `test-module-settings-lookup` | SW5e HEAD `14800a36a` **plus the uncommitted F-SET-1 working tree**: `scripts/module-support.mjs` (sha256 `e68341a2…`), `utils/test-migration-foundry-harness.mjs` (`ec7221d0…`), `utils/test-module-settings-lookup.mjs` (`1395c3a7…`). Node 24.12.0. No Foundry or dnd5e code is loaded: the harness is a stub. | 2026-12-18 | offline | 18/18 files exit 0, 0 failed. The tests' own summaries report 328 passed checks (266 carry a `check("…")` label). SW5e transform logic on synthetic fixtures. | Real Foundry/dnd5e document classes, validation and cleaning; persistence; the actual output of any historical release; the committed HEAD without F-SET-1 (see E-01H) |
-| E-01H | The same test files at **committed HEAD only**, run one at a time in a `git archive` export of `14800a36a` (no working-tree changes). `test-module-settings-lookup` does not exist at HEAD, so 17 files ran. | SW5e `14800a36a` exactly. Node 24.12.0. Stub harness as committed: it stores world settings in a map keyed by `"namespace.key"` and has no legacy `sw5e` stamp input, so it does not model Foundry's `_id`-keyed `WorldSettings`. | 2026-12-18 | offline | 17/17 files exit 0, 0 failed; their summaries report 302 passed checks. Per-file counts equal E-01's for the 17 shared files. | The stamp lookup (T05) for any namespace: no HEAD case can tell the correct lookup from the defective one, because the HEAD harness masks the defect. Everything E-01 does not cover. |
+| E-01 | 18 migration-related test files, run one at a time: `test-migration-{actor-delta, advancement-preservation, advancements, convergence, coordinator, embedded-preservation, operators, versioned-stamping}`, `test-dnd5e-migration-barrier`, `test-legacy-pack-preflight`, `test-artwork-migration-{payload, scene-token}`, `test-blaster-migration`, `test-image-path-migration`, `test-maneuver-formula-migration`, `test-normalize-legacy-item-advancement`, `test-starship-food-value-migration`, `test-module-settings-lookup` | SW5e HEAD `14800a36a` **plus the uncommitted F-SET-1 working tree**: `scripts/module-support.mjs` (sha256 `e68341a2…`), `utils/test-migration-foundry-harness.mjs` (`ec7221d0…`), `utils/test-module-settings-lookup.mjs` (`1395c3a7…`). These three files are byte-identical to the ones committed in `8484d1ac2` (see E-01C). Node 24.12.0. No Foundry or dnd5e code is loaded: the harness is a stub. | 2026-12-18 | offline | 18/18 files exit 0, 0 failed. The tests' own summaries report 328 passed checks (266 carry a `check("…")` label). SW5e transform logic on synthetic fixtures. | Real Foundry/dnd5e document classes, validation and cleaning; persistence; the actual output of any historical release; the tree before F-SET-1 (see E-01H) |
+| E-01C | The same 18 test files at **commit `8484d1ac2`** (F-SET-1 committed), run one at a time in a `git archive` export of that commit, with `node_modules` linked from the checkout | SW5e `8484d1ac2` exactly: no working-tree changes and no local allowance. Node 24.12.0. Stub harness as committed: world settings keyed by `_id` with a `getSetting` lookup, and a legacy `sw5e` stamp input. | 2026-12-18 | offline | 18/18 files exit 0, 0 failed. 328 passed checks, with per-file counts equal to E-01's. **Revert check:** with only `scripts/module-support.mjs` restored to `14800a36a`, `module-settings-lookup` fails 11 of its 26 cases (A1–A3, A7, A9, A10, B1–B3, B6a, B7c), so those cases detect the defect. | Everything E-01 does not cover; in particular real `Setting` documents and any running Foundry |
+| E-01H | The same test files at **`14800a36a` only, before F-SET-1**, run one at a time in a `git archive` export of `14800a36a` (no working-tree changes). `test-module-settings-lookup` does not exist at HEAD, so 17 files ran. | SW5e `14800a36a` exactly. Node 24.12.0. Stub harness as committed: it stores world settings in a map keyed by `"namespace.key"` and has no legacy `sw5e` stamp input, so it does not model Foundry's `_id`-keyed `WorldSettings`. | 2026-12-18 | offline | 17/17 files exit 0, 0 failed; their summaries report 302 passed checks. Per-file counts equal E-01's for the 17 shared files. | The stamp lookup (T05) for any namespace: no HEAD case can tell the correct lookup from the defective one, because the HEAD harness masks the defect. Everything E-01 does not cover. |
 | E-02 | One local world launched on the destination stack and compared before and after against a pristine copy (private record, generalized here) | Foundry 14.371; dnd5e **5.3.3 → 6.1.2**; SW5e **`cfe12863`** (tag 2.0.4) plus the local dnd5e-max allowance. Origin: core 14.367, stamps `dnd5e` 5.3.3 / `sw5e-module` 2.0.1 (lineage F) | 2026-12-15 | runtime | Foundry 14.367→14.371 load and the dnd5e 5.3.3→6.1.2 world migration completed. The SW5e migration was **skipped** (already current). Comparison: 0 failures, every review difference attributed to the dnd5e 6 migration or core behaviour. On a second launch, core wrote nothing. | Any SW5e migration run; any other lineage; a client-side second load; behaviour of SW5e-owned steps at `14800a36a` |
 
 **E-02 carry-forward to `14800a36a`** is by source comparison only:
@@ -95,7 +98,7 @@ Beta reports and unreproduced findings are not evidence here and certify nothing
 - **SW5e** (`SOURCE@14800a36a`):
   - It migrates when `moduleMigrationVersion` is below `2.0.0`, or absent from a populated world.
   - It waits for dnd5e first ([migrations → R11](migrations.md#r11-migration-mechanics)).
-  - The legacy-namespace read differs between HEAD and the working tree (T05).
+  - The legacy-namespace read differs between `14800a36a` and `8484d1ac2` (T05).
 
 Exact Foundry · dnd5e · SW5e combinations for each stage are listed under [stage combinations](#stage-combinations).
 
@@ -137,14 +140,14 @@ The code does contain an import API, `convertLegacyWorldPayload` (`scripts/migra
 | Origin | Stages to destination | SW5e stamp found at destination |
 | --- | --- | --- |
 | B: 11.x–12.x · dnd5e@3.0.0–3.3.1 · `sw5e-module-test`@0.1–0.18 (0.1 is the earliest supported origin) | V12 stage (S-V12, from a V11 origin) → V13 stage (S-V13) → destination (S-D). Every Foundry stage is documented N-1→N. The module ID changes, so the old module is replaced, not updated. Which SW5e and dnd5e versions run at each intermediate stage is `UNVERIFIED`. | none (0.x wrote no stamp), so a populated world migrates |
-| C: 11.x–12.x · dnd5e@3.0.0–4.3.5 · `sw5e`@1.0.0–1.2.6 | as B | `sw5e.moduleMigrationVersion` (≤ 1.2.6). At committed HEAD the legacy read misses it (T05), so the world counts as unstamped; with F-SET-1 it is read. Either way the value is below 2.0.0, so a populated world migrates. |
+| C: 11.x–12.x · dnd5e@3.0.0–4.3.5 · `sw5e`@1.0.0–1.2.6 | as B | `sw5e.moduleMigrationVersion` (≤ 1.2.6). Before F-SET-1 (`14800a36a`) the legacy read misses it (T05), so the world counts as unstamped. From `8484d1ac2` it is read (offline evidence only). Either way the value is below 2.0.0, so a populated world migrates. |
 | D: 13.x · dnd5e@5.0.0–5.1.10 · `sw5e`@1.2.7 | → S-D (V13→V14 documented N-1→N). An update within V13 first (S-V13a or S-V13b) is optional and `UNVERIFIED`. | as C |
 
 ### E–G. Module `sw5e-module`
 
 | Origin | Stages to destination | SW5e stamp |
 | --- | --- | --- |
-| E: 13.x · dnd5e@5.0.0–5.2.5 · `sw5e-module`@1.2.9–1.4.4 | → S-D directly (V13→V14 documented N-1→N). An intermediate V14 stage with SW5e 2.0.x (S-V14) is neither required nor documented (`UNVERIFIED`). | `sw5e-module.moduleMigrationVersion` ≤ 1.4.4, so it migrates |
+| E: 13.x · dnd5e@5.0.0–5.2.5 · `sw5e-module`@1.2.9–1.4.4 | → S-D directly (V13→V14 documented N-1→N). An intermediate V14 stage with SW5e 2.0.x (S-V14) is neither required nor documented (`UNVERIFIED`). | Last stamped by **1.2.9**: legacy `sw5e.moduleMigrationVersion` only. 1.2.9 kept the `sw5e` settings namespace under the new module ID (`SOURCE`: `git show 1.2.9:scripts/module-support.mjs`, line 2). As for C, that stamp is missed before F-SET-1 and read from `8484d1ac2`. Last stamped by **1.3.0–1.4.4**: `sw5e-module.moduleMigrationVersion`, which takes precedence over any older legacy stamp. Every value is below 2.0.0, so a populated world migrates. |
 | F: 14.x · dnd5e@5.0.0–5.3.3 · `sw5e-module`@2.0.0–2.0.1 | → S-D in the same generation; dnd5e 5.x → 6.1.2 (dnd5e `needsMigrationVersion` 6.0.0). Observed once as an exact combination (E-02, see S-F). | ≥ 2.0.0, so SW5e skips it as already current. dnd5e migrates. |
 | G: 14.367–14.371 · dnd5e@6.1.1 · `sw5e-module`@2.0.2–2.0.4 | → S-D; dnd5e 6.1.1 → 6.1.2 (no dnd5e migration: 6.1.1 ≥ 6.0.0). Never observed. | ≥ 2.0.0, so skipped |
 
@@ -185,7 +188,7 @@ Evidence: `git show <tag>:module.json` at SW5e tags 0.18, 1.2.6, 1.2.7, 1.4.4, 2
 | T03a | dnd5e world migration 5.3.3 → 6.1.2 | dnd5e | F | `VERIFIED-RUNTIME@dnd5e-6.1.2` (E-02, 1 world, carried forward by source comparison) | the actors, items and scenes of one world | worlds heavy in unlinked tokens or world packs |
 | T03b | dnd5e world migration from 3.x, 4.x and 5.0–5.2 | dnd5e | B–E | `INTENDED` (upstream) | `SOURCE@dnd5e-6.1.2` `module/migration.mjs` | everything (G-03) |
 | T04 | dnd5e model migration (`_migrateData`), e.g. advancement `title`→`name`; short compendium UUIDs gain the document type | dnd5e | B–G | **F** (5.3.3-shaped data): `VERIFIED-RUNTIME@dnd5e-6.1.2` (E-02, carried forward by source comparison). **G** (6.1.1 data) and **B–E**: `INTENDED` (upstream). | observed in E-02's comparison | older shapes; 6.1.1-shaped data |
-| T05 | Read the SW5e stamp: the current namespace, else the legacy `sw5e` one | SW5e | B–G | **Working tree:** `VERIFIED-OFFLINE` (`module-settings-lookup` A0–A11, B1–B8). **Committed HEAD:** `DEFECT (source)` for the legacy namespace: `storage.get("sw5e.moduleMigrationVersion")` cannot match Foundry's `_id`-keyed `WorldSettings` (`SOURCE@foundry-14.371` `client/documents/collections/world-settings.mjs:13`, `:35`–`37`). The F-SET-1 fix is uncommitted. At HEAD the current namespace is still read, through the `game.settings.get` fallback (`INTENDED`), but no E-01H case can show it: the HEAD harness masks the defect. | working tree: legacy-only, current-only, both, none, below/at/above threshold, empty world, placeholder version. HEAD: none. | real stored Setting documents (the harness is a stub) |
+| T05 | Read the SW5e stamp: the current namespace, else the legacy `sw5e` one | SW5e | B–G (a legacy stamp exists only for C, D and 1.2.9-stamped E) | **From `8484d1ac2` (F-SET-1 committed):** `VERIFIED-OFFLINE` (E-01, E-01C: `module-settings-lookup` A0–A11, B1–B8). The stamp is looked up with `WorldSettings#getSetting`, as Foundry's own `ClientSettings#get` does (`SOURCE@foundry-14.371` `world-settings.mjs:35`–`37`, `client-settings.mjs` `get`). **Not runtime-verified:** no record shows it in a running Foundry (G-23). **Before F-SET-1** (`14800a36a`, and the same lookup in releases 1.3.0–2.0.4): `DEFECT (source)` for the legacy namespace. `storage.get("sw5e.moduleMigrationVersion")` cannot match Foundry's `_id`-keyed `WorldSettings` (`SOURCE@foundry-14.371` `client/documents/collections/world-settings.mjs:13`, `:35`–`37`). The current namespace is still read there, through the `game.settings.get` fallback (`INTENDED`), but no E-01H case can show it, because the pre-fix harness masks the defect. | `8484d1ac2`: legacy-only, current-only, both, none, below/at/above threshold, stored `false`/`0`/`""`, a user-scoped duplicate, an empty world, the placeholder version. A revert check shows the cases detect the defect (E-01C). `14800a36a`: none. | real stored `Setting` documents (the harness is a stub); any runtime load (G-23) |
 | T06 | Wait for dnd5e's stamp before SW5e writes | SW5e | B–E | `VERIFIED-OFFLINE` (partial): `dnd5e-migration-barrier` (empty and unstamped, current, older); `migration-versioned-stamping` ("a dnd5e barrier failure does not stamp") | as named | a **populated, unstamped** world (G-20); a stamp written despite dnd5e failures (G-07) |
 | T07 | Convert legacy item types and shapes into dnd5e plus SW5e types | SW5e | B–E | `VERIFIED-OFFLINE` (partial): `migration-convergence` (powercasting method, tool aliases, subclass/ItemChoice); `legacy-pack-preflight` (1 integration case); `blaster-migration`; `maneuver-formula-migration`; `normalize-legacy-item-advancement` | synthetic fixtures | the actual outputs of historical releases (G-02) |
 | T08 | Legacy subtype `sw5e.maneuver` → `sw5e-module.maneuver` | SW5e | C–D | `VERIFIED-OFFLINE` (`migration-convergence`: legacy conversion; the current type is unchanged; an actor holding one gets no write) | as named | a world opened before conversion with the module disabled (G-08) |
@@ -207,7 +210,7 @@ No layer migrates Playlists, Cards or Adventure documents beyond Foundry's model
 <a id="coverage-by-dimension"></a>
 ## Test coverage by dimension
 
-From E-01 (working tree with F-SET-1). "Not covered" means no case in E-01 exercises it. At committed HEAD (E-01H) every row is the same except that `module-settings-lookup` does not exist, so its stamp-lookup cases (including the idempotency case B8) are not covered at HEAD.
+From E-01 (working tree with F-SET-1), which E-01C reproduces at commit `8484d1ac2`. "Not covered" means no case in E-01 exercises it. At `14800a36a`, before the fix (E-01H), every row is the same except that `module-settings-lookup` does not exist. Its stamp-lookup cases, including the idempotency case B8, are therefore not covered there.
 
 | Dimension | Covered by (cases) | Not covered |
 | --- | --- | --- |
@@ -224,28 +227,28 @@ From E-01 (working tree with F-SET-1). "Not covered" means no case in E-01 exerc
 A pathway is never higher than its weakest required transformation (§14.3). Counts are of required transformations, and each row's counts add up to its total.
 
 - **Runtime columns** follow the [evidence modes](#evidence-modes): no lineage has a direct observation at the destination, and inferred applicability is counted as unverified, never as runtime.
-- **Two trees:** "HEAD" is the committed `14800a36a` (offline evidence E-01H). "F-SET-1" is HEAD plus the uncommitted F-SET-1 working tree (E-01). They differ only in T05.
+- **Two trees:** "pre-fix" is `14800a36a` (offline evidence E-01H). "`8484d1ac2`" is the commit that adds F-SET-1 (E-01, E-01C). They differ only in T05. The `8484d1ac2` gains are offline only: no runtime column changes.
 
 | Lineage | Required (total) | Tree | Runtime: direct at destination | Runtime: carried forward | Offline (full or partial) | Intended only | Unverified, unknown, defect or inferred-only | Derived status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | A | — | — | — | — | — | — | — | `NOT SUPPORTED (policy)`; no pathway is assessed |
-| B | T01a, T02, T03b, T04, T05, T06, T07, T09, T10, T14–T19 (15) | HEAD | 0 | 0 | 7 (T06, T07, T09, T10, T14, T15, T16; several partial) | 5 (T02, T03b, T04, T05, T17) | 3 (T01a, T18, T19) | partially verified offline (7 of 15), 0 runtime |
-| | | F-SET-1 | 0 | 0 | 8 (adds T05) | 4 | 3 | partially verified offline (8 of 15), 0 runtime |
-| C, D | as B, plus T08 (16) | HEAD | 0 | 0 | 8 (B's 7 plus T08) | 4 (T02, T03b, T04, T17) | 4 (T01a, T18, T19; T05 is a defect) | partially verified offline (8 of 16), 0 runtime; **T05 defective** |
-| | | F-SET-1 | 0 | 0 | 9 (adds T05) | 4 | 3 | partially verified offline (9 of 16), 0 runtime |
-| E | as B, plus T13 (16) | HEAD | 0 | 0 | 8 (B's 7 plus T13) | 5 (T02, T03b, T04, T05, T17) | 3 | partially verified offline (8 of 16), 0 runtime |
-| | | F-SET-1 | 0 | 0 | 9 (adds T05) | 4 | 3 | partially verified offline (9 of 16), 0 runtime |
-| F | T01b, T02, T03a, T04, T05, T20 (6) | HEAD | 0 | 3 (T01b, T03a, T04; E-02) | 0 | 3 (T02, T05, T20) | 0 | partially verified (3 of 6, all carried forward). The SW5e skip path (T05) was not re-observed at `14800a36a`. |
-| | | F-SET-1 | 0 | 3 | 1 (T05) | 2 (T02, T20) | 0 | partially verified (4 of 6: 3 carried forward, 1 offline) |
-| G | T01b, T02, T04, T05 (4) | HEAD | 0 | 0 | 0 | 3 (T02, T04, T05) | 1 (T01b, inferred from E-02 only) | **not verified (0 of 4)**. There is no runtime record of a lineage-G world. |
-| | | F-SET-1 | 0 | 0 | 1 (T05) | 2 (T02, T04) | 1 (T01b, inferred) | partially verified offline (1 of 4), 0 runtime |
+| B | T01a, T02, T03b, T04, T05, T06, T07, T09, T10, T14–T19 (15) | pre-fix | 0 | 0 | 7 (T06, T07, T09, T10, T14, T15, T16; several partial) | 5 (T02, T03b, T04, T05, T17) | 3 (T01a, T18, T19) | partially verified offline (7 of 15), 0 runtime |
+| | | `8484d1ac2` | 0 | 0 | 8 (adds T05) | 4 | 3 | partially verified offline (8 of 15), 0 runtime |
+| C, D | as B, plus T08 (16) | pre-fix | 0 | 0 | 8 (B's 7 plus T08) | 4 (T02, T03b, T04, T17) | 4 (T01a, T18, T19; T05 is a defect) | partially verified offline (8 of 16), 0 runtime; **T05 defective** |
+| | | `8484d1ac2` | 0 | 0 | 9 (adds T05) | 4 | 3 | partially verified offline (9 of 16), 0 runtime |
+| E | as B, plus T13 (16) | pre-fix | 0 | 0 | 8 (B's 7 plus T13) | 4 (T02, T03b, T04, T17); T05 for a 1.3.0–1.4.4 stamp | 4 (T01a, T18, T19; T05 is a defect for a 1.2.9 stamp) | partially verified offline (8 of 16), 0 runtime; **T05 defective for a 1.2.9 origin** (corrected 2026-12-18: 1.2.9 wrote the legacy `sw5e` stamp) |
+| | | `8484d1ac2` | 0 | 0 | 9 (adds T05) | 4 | 3 | partially verified offline (9 of 16), 0 runtime |
+| F | T01b, T02, T03a, T04, T05, T20 (6) | pre-fix | 0 | 3 (T01b, T03a, T04; E-02) | 0 | 3 (T02, T05, T20) | 0 | partially verified (3 of 6, all carried forward). The SW5e skip path (T05) was not re-observed at `14800a36a`. |
+| | | `8484d1ac2` | 0 | 3 | 1 (T05) | 2 (T02, T20) | 0 | partially verified (4 of 6: 3 carried forward, 1 offline) |
+| G | T01b, T02, T04, T05 (4) | pre-fix | 0 | 0 | 0 | 3 (T02, T04, T05) | 1 (T01b, inferred from E-02 only) | **not verified (0 of 4)**. There is no runtime record of a lineage-G world. |
+| | | `8484d1ac2` | 0 | 0 | 1 (T05) | 2 (T02, T04) | 1 (T01b, inferred) | partially verified offline (1 of 4), 0 runtime |
 
 ## Edge states by lineage (plan §14.5)
 
 | Edge state | A (system): `NOT SUPPORTED (policy)` | B–D (`sw5e-module-test`/`sw5e` IDs) | E–G (`sw5e-module`) |
 | --- | --- | --- | --- |
 | Partially migrated world | out of scope | After caught document-level failures dnd5e still stamps, so the failed documents are not retried. After an uncaught failure dnd5e writes no stamp and re-runs in full ([completion is not success](#completion-vs-success)). SW5e does not stamp a run with errors, so it re-runs: `VERIFIED-OFFLINE` (T15). Overall `UNVERIFIED` (G-07, G-21). | as B–D |
-| Stale or inconsistent stamp | out of scope | At committed HEAD a legacy `sw5e` stamp is not found, so the world counts as unstamped (T05). A hand-edited legacy stamp ≥ 2.0.0 would skip migration only with F-SET-1: `VERIFIED-OFFLINE` (B2, B3). | a downgrade after a newer stamp: `UNKNOWN` (G-13) |
+| Stale or inconsistent stamp | out of scope | Before F-SET-1 (`14800a36a`) a legacy `sw5e` stamp is not found, so the world counts as unstamped (T05). From `8484d1ac2` it is read, and a hand-edited legacy stamp ≥ 2.0.0 would skip migration: `VERIFIED-OFFLINE` (B2, B3), not runtime-verified. | A 1.2.9-stamped world holds only the legacy stamp, so it behaves as B–D on this row. Otherwise: a downgrade after a newer stamp: `UNKNOWN` (G-13) |
 | Opened with SW5e disabled | out of scope | **B, C (V11 or V12 origin): expected, not only by accident.** The V12 and V13 first stable release notes document that all modules are disabled on the first launch after the upgrade (`DOCS@v12` 12.324, `DOCS@v13` 13.341; the V11 notes, 11.299, say the same for V10→V11). A B or C world crosses V11→V12 and/or V12→V13. **D (V13 origin)** crosses only V13→V14; see the next column. Module subtypes are invalid while SW5e is absent. Top-level documents go to `invalidDocumentIds`; embedded ones are dropped in memory (R11b). Whether the drop persists is `UNVERIFIED` (G-08). | **V13→V14 (also the last boundary for B–D):** the 14.359 notes describe a reset that keeps certain modules active. Whether SW5e stays active through it is `UNVERIFIED` ([history/foundry-core](history/foundry-core.md)). **F, G:** no generation upgrade on the pathway, so only a manual disable (G-08). |
 | Failed migration | out of scope | SW5e: blocked or errored runs stay unstamped and re-run (`VERIFIED-OFFLINE`, T15). dnd5e: errors are logged and the stamp is still written (`SOURCE`). | as B–D |
 | Imported historical documents (old compendium, JSON, Adventure) | out of scope | dnd5e model migration applies on load (T04). SW5e's world migration does not run again once stamped, so imported legacy shapes rely on model migration and on the create and drop paths. `UNVERIFIED` (G-09). | as B–D |

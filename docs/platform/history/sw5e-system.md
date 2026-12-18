@@ -29,7 +29,7 @@ Read this when a world was created with the standalone `sw5e` **system**, not wi
   - written: when an unstamped world is empty (`:13`), and at the end of `migrateWorld` (`:144` at `c79c8dbebe76`, `:182` at `b319e59fb8ad`).
 
   The predicate has the same shape as dnd5e's ([migrations](../migrations.md#dnd5e-world-migration-trigger)).
-- **Namespace overlap:** the SW5e **module** used the same `sw5e` namespace for its stamp `sw5e.moduleMigrationVersion` in releases 1.0.0–1.2.7 ([sw5e-module](sw5e-module.md)). The keys differ (`systemMigrationVersion` vs `moduleMigrationVersion`), so the two stamps cannot collide, but a setting under `sw5e` does not by itself identify its writer.
+- **Namespace overlap:** the SW5e **module** used the same `sw5e` namespace for its stamp `sw5e.moduleMigrationVersion` in releases 1.0.0–1.2.9 ([sw5e-module](sw5e-module.md); 1.2.9 kept the `sw5e` settings namespace under the new `sw5e-module` ID, corrected 2026-12-18). The keys differ (`systemMigrationVersion` vs `moduleMigrationVersion`), so the two stamps cannot collide, but a setting under `sw5e` does not by itself identify its writer.
 
 ## Data shapes
 
