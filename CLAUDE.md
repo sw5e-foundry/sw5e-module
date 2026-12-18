@@ -89,6 +89,7 @@ Use ECC's installed skills, agents and hooks for general engineering; where an E
 - [`docs/process/FOUNDRY_DEVELOPMENT.md`](docs/process/FOUNDRY_DEVELOPMENT.md): Foundry/dnd5e integration, persistence, packs and migration design.
 - [`docs/process/QUALITY_ASSURANCE.md`](docs/process/QUALITY_ASSURANCE.md): evidence and status vocabulary, runtime QA, migration and recovery gates, beta reports.
 - [`docs/developer-guide.md`](docs/developer-guide.md): repo map, subsystem map, scripts, tests, release mechanics and migration behavior.
+- [`docs/platform/README.md`](docs/platform/README.md): cited, version-specific Foundry/dnd5e reference (index first, then one page; the `foundry-platform` skill routes to it). Reference only; it authorizes nothing.
 
 ## Safety Rules
 

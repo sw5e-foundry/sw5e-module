@@ -290,5 +290,6 @@ For a fast orientation, read these files in order:
 4. [`scripts/module.mjs`](../scripts/module.mjs)
 5. [`utils/packs.mjs`](../utils/packs.mjs)
 6. [`docs/process/`](./process/) before planning a change
+7. [`docs/platform/README.md`](./platform/README.md) for cited, version-specific Foundry and dnd5e behaviour (read the index, then only the page you need)
 
 That sequence gives you the quickest overview of what the module is, how it loads, and how content is built.

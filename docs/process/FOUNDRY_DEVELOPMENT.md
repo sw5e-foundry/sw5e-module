@@ -7,7 +7,7 @@
 
 Before API-dependent work, establish the exact branch, commit, local changes, Foundry build, dnd5e version, libWrapper version, module artifact/checkout and affected world origin. Separate declared compatibility, current test targets, observed behavior and unverified combinations. Consult the [Developer Guide](../developer-guide.md) for a starting point, not an immutable authority.
 
-Verify the actual integration contract against matching [Foundry API documentation](https://foundryvtt.com/api/), installed Foundry source where available, and [dnd5e source](https://github.com/foundryvtt/dnd5e) at the matching tag or commit. Use the actual installed dependency version. Never invent methods, hooks, schemas, file paths, lifecycle guarantees or test results. For upstream changes, identify affected extensions and data migrations before changing compatibility metadata.
+Verify the actual integration contract against matching [Foundry API documentation](https://foundryvtt.com/api/), installed Foundry source where available, and [dnd5e source](https://github.com/foundryvtt/dnd5e) at the matching tag or commit. Use the actual installed dependency version. Never invent methods, hooks, schemas, file paths, lifecycle guarantees or test results. For upstream changes, identify affected extensions and data migrations before changing compatibility metadata. Verified contracts are recorded, with their exact versions and evidence, in the [platform reference](../platform/README.md); it is a reference and does not override this standard.
 
 ## 2. Ownership and extension boundaries
 
