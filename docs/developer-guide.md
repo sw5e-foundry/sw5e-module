@@ -211,7 +211,7 @@ At a high level, the workflow:
 1. checks out the repository
 2. extracts the version from the release tag
 3. replaces placeholder values in [`module.json`](../module.json) (`#{VERSION}#` and the manifest and download URLs)
-4. runs `npm ci` on Node 18 (which also runs `postinstall`)
+4. runs `npm ci` on Node.js 24.24.0 (which also runs `postinstall`)
 5. runs `npm run build:db`
 6. creates `module.zip`
 7. checks that the archive contains the theme assets (`assets/ui/parchments/sw5e-light-parchment.png`, `assets/ui/parchments/sw5e-dark-parchment.png`, `assets/ui/SW5e-logo2.svg`)
