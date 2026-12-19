@@ -30,7 +30,7 @@ Every claim, or group of claims sharing one source and version, carries one clas
 | Class | Meaning | Citation |
 | --- | --- | --- |
 | `DECLARED` | What a committed manifest declares | file + tag/commit |
-| `LOCAL-ALLOWANCE` | A local, uncommitted testing allowance; never a compatibility claim | working-tree note |
+| `LOCAL-ALLOWANCE` | A local, uncommitted testing allowance; never a compatibility claim. Used for evidence recorded before 2026-12-18; the committed manifest has declared dnd5e 6.1.2 since then | working-tree note |
 | `SOURCE@<exact>` | Read in source of one exact version, e.g. `SOURCE@dnd5e-6.1.2`, `SOURCE@foundry-14.371` | file:line + version/tag/commit |
 | `RUNTIME@<exact>` | Observed in a running Foundry with recorded versions | evidence report + versions |
 | `DOCS@<generation>` | Official generation-level documentation, e.g. `DOCS@v14` | URL + date read |

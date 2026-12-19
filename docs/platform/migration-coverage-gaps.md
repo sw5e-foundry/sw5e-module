@@ -1,7 +1,7 @@
 ---
 topic: migration-coverage-gaps
 inspected: { foundry: "14.371", dnd5e: "6.1.2", sw5e-module: "14800a36a; 8484d1ac2 (F-SET-1)", sw5e-system: "c79c8dbebe76, b319e59fb8ad" }
-declared: { foundry: "14.367 min / 14.370 verified", dnd5e: "6.1.1" }
+declared: { foundry: "14.371 min / 14.371 verified", dnd5e: "6.1.2" }
 docs_generation: v11 … v14
 last_verified: 2026-12-18
 sources:

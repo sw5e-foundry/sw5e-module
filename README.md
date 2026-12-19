@@ -1,5 +1,5 @@
-![](https://img.shields.io/badge/Foundry-v14.370-informational)
-![](https://img.shields.io/badge/DND5e-v6.1.1-informational)
+![](https://img.shields.io/badge/Foundry-v14.371-informational)
+![](https://img.shields.io/badge/DND5e-v6.1.2-informational)
 ![](https://img.shields.io/badge/lib--wrapper-1.13.5.1-informational)
 ![Latest Release Download Count](https://img.shields.io/github/downloads/sw5e-foundry/sw5e-module/latest/module.zip)
 
@@ -11,11 +11,11 @@ Implementation of the **Star Wars 5e** ruleset as a module for **dnd5e**.
 
 | Component | Requirement |
 |-----------|-------------|
-| Foundry VTT | minimum **14.367**, verified **14.370** |
-| dnd5e | **exactly 6.1.1** (minimum, verified, and maximum) |
+| Foundry VTT | minimum and verified **14.371** |
+| dnd5e | **exactly 6.1.2** (minimum, verified, and maximum) |
 | lib-wrapper | minimum and verified **1.13.5.1** |
 
-dnd5e **6.1.2** is a development test target only. To test on it, developers raise the dnd5e maximum to **6.1.2** in a local, uncommitted copy of `module.json`; the repository's manifest and the published 2.x manifests keep maximum **6.1.1**. 6.1.2 is not verified.
+This table is the declaration on this branch for the next release. It has not yet passed that release's verification. The published prereleases **2.0.2**–**2.0.4** declare dnd5e **exactly 6.1.1** and Foundry verified **14.370**. From this declaration on, dnd5e **6.1.1** and Foundry builds before **14.371** are not accepted: update Foundry to **14.371** and dnd5e to **6.1.2** before updating SW5E.
 
 The **2.x** release line is Foundry **14**-oriented and does **not** claim Foundry **13** compatibility. Published SW5E **1.4.4** is the current stable release for Foundry v13 / dnd5e 5.2.5.
 

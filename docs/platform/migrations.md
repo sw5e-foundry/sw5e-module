@@ -1,7 +1,7 @@
 ---
 topic: migrations
 inspected: { foundry: "14.371", dnd5e: "6.1.2 (75750bf1b8bd); 5.3.3 for the migration trigger only", sw5e-system: "b319e59fb8ad (manifest 3.2.1.2.9.0)" }
-declared: { foundry: "14.367 min / 14.370 verified", dnd5e: "6.1.1" }
+declared: { foundry: "14.371 min / 14.371 verified", dnd5e: "6.1.2" }
 docs_generation: v14
 last_verified: 2026-12-17
 sources:

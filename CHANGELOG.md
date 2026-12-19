@@ -4,6 +4,10 @@
 
 Not tagged. Not published.
 
+#### Compatibility
+
+- The manifest now declares Foundry **14.371** as minimum and verified, and dnd5e **exactly 6.1.2** (minimum, verified and maximum). lib-wrapper stays **1.13.5.1**. Foundry builds before 14.371 and dnd5e **6.1.1** are no longer accepted: update Foundry to 14.371 and dnd5e to 6.1.2 before updating SW5E. The published 2.0.2–2.0.4 prereleases declare Foundry minimum 14.367, verified 14.370, and dnd5e exactly 6.1.1. This declaration has not yet passed release verification.
+
 #### Fixed
 
 - World migration no longer deletes owned items. When an actor needed a full-source migration, its embedded ActiveEffects were rebuilt from partial updates that carried only `_id` and `img`. The items holding them became invalid, and the write deleted them. The affected items were mostly backgrounds, species and feats whose effects used legacy `modules/sw5e/` icons. Embedded updates are now merged into existing items and effects by `_id`. A fully migrated owned item replaces its old source.

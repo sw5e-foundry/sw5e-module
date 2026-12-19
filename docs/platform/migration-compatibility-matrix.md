@@ -1,7 +1,7 @@
 ---
 topic: migration-compatibility-matrix
 inspected: { foundry: "14.371", dnd5e: "6.1.2; tags 3.3.1–6.1.2 (system.json, migration.mjs names)", sw5e-module: "tags 0.1–2.0.4; 14800a36a; 8484d1ac2 (F-SET-1)", sw5e-system: "c79c8dbebe76, b319e59fb8ad" }
-declared: { foundry: "14.367 min / 14.370 verified", dnd5e: "6.1.1" }
+declared: { foundry: "14.371 min / 14.371 verified", dnd5e: "6.1.2" }
 docs_generation: v11 … v14
 last_verified: 2026-12-18
 sources:
@@ -18,7 +18,7 @@ sources:
 > - Code being present is `INTENDED`, not verification.
 > - Offline tests run against a Node stub of Foundry and dnd5e (`utils/test-migration-foundry-harness.mjs`). An offline PASS shows SW5e's logic on a fixture. It does not show real schema cleaning, `migrateData` or persistence.
 
-**Destination** (as of 2026-12-17, see [version-matrix](version-matrix.md#migration-destination)): Foundry **14.371** + dnd5e **6.1.2** + SW5e at **`14800a36a`**. This is a local-allowance combination. The official SW5e declaration is dnd5e 6.1.1 exactly.
+**Destination** (as of 2026-12-17, see [version-matrix](version-matrix.md#migration-destination)): Foundry **14.371** + dnd5e **6.1.2** + SW5e at **`14800a36a`**. On that date it was a local-allowance combination, and the official SW5e declaration was dnd5e 6.1.1 exactly. Since 2026-12-18 the committed manifest on `v.next-2.X.X` declares Foundry 14.371 (minimum and verified) and dnd5e exactly 6.1.2, so no local allowance is needed; that declaration is not yet release-verified. Evidence rows below that name the local allowance record how they were run and are unchanged.
 
 **F-SET-1 committed (2026-12-18):** commit `8484d1ac2` fixes the legacy stamp lookup (T05). Its code differs from `14800a36a` only in `scripts/module-support.mjs` and two test files (`git diff --stat 14800a36a 8484d1ac2 -- scripts utils module.json packs templates languages`). Every status below recorded against `14800a36a` therefore holds for `8484d1ac2` too, except T05, which is given for both. The fix is verified **offline only** (E-01, E-01C). No runtime record covers it. The destination is not otherwise re-baselined here.
 
