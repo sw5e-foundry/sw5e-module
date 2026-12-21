@@ -25,7 +25,7 @@ This page is the only place where version mappings are recorded. Other pages lin
 | `v1.3.8`, `1.4.0`, `1.4.4` | 13 / 13 / — | 5.0.0 / 5.2.5 / — | `DECLARED` `module.json` at each tag |
 | `2.0.0` | 14 / 14 / — | 5.0.0 / 5.3.3 / — | `DECLARED` `module.json` at `2.0.0` |
 | `2.0.4` (same declaration at HEAD `14800a36a`) | 14.367 / 14.370 / — | 6.1.1 / 6.1.1 / 6.1.1 | `DECLARED` `module.json` at `2.0.4` |
-| `v.next-2.X.X` after the 2.0.5 compatibility change (unreleased) | 14.371 / 14.371 / — | 6.1.2 / 6.1.2 / 6.1.2 | `DECLARED` committed `module.json`; not yet release-verified. Replaces the former uncommitted local allowance (dnd5e maximum 6.1.2) |
+| `v.next-2.X.X` after the 2.0.5 compatibility change (unreleased) | 14.371 / 14.371 / — | 6.1.2 / 6.1.2 / 6.1.2 | `DECLARED` committed `module.json`. The 2.0.5 release candidate (built from `9a5368cfd`) passed runtime verification on 14.371 / 6.1.2 on 2026-12-21, within the scope recorded in `CHANGELOG.md` and [the matrix](migration-compatibility-matrix.md) (E-03–E-05). Not yet published. Replaces the former uncommitted local allowance (dnd5e maximum 6.1.2) |
 
 Foundry generation and dnd5e major version are not one-to-one. Generation 14 has been declared with dnd5e 5.x (`2.0.0`) and with 6.1.1 (`2.0.4`). Every release from 0.1 to 2.0.4, with its module ID and migration threshold, is listed in [history/sw5e-module](history/sw5e-module.md).
 
@@ -43,7 +43,7 @@ These three kinds of version are separate, and none implies another:
 
 The migration destination is therefore "Foundry 14.371 + dnd5e 6.1.2 + SW5e at `14800a36a`". That combination is a local-allowance combination, **not** an officially declared one. Re-confirm all four rows on the date of any later research and replace them if they are superseded.
 
-**Update (2026-12-18):** the committed manifest on `v.next-2.X.X` now declares Foundry 14.371 (minimum and verified) and dnd5e exactly 6.1.2, so this destination is a declared combination for the next release, and no local testing allowance is needed. It is not yet release-verified. The rows above keep their 2026-12-17 values as a record of that date.
+**Update (2026-12-18):** the committed manifest on `v.next-2.X.X` now declares Foundry 14.371 (minimum and verified) and dnd5e exactly 6.1.2, so this destination is a declared combination for the next release, and no local testing allowance is needed. **Update (2026-12-21):** the 2.0.5 release candidate was observed at this destination (matrix evidence E-03–E-05); its runtime files equal `8484d1ac2` apart from the `module.json` compatibility values. 2.0.5 is not yet published. The rows above keep their 2026-12-17 values as a record of that date.
 
 <a id="foundry-stable-builds"></a>
 ## Foundry stable builds (R1)

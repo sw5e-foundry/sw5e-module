@@ -1,19 +1,31 @@
 ## Changelog
 
-### [Unreleased]
+### [2.0.5]
 
-Not tagged. Not published.
+**Status:** prepared as the first **stable** 2.x release. Not tagged. Not published. The release candidate was built from `9a5368cfd` (`module.zip` SHA-256 `a9b72c2b5ca95f704222960936d34b17175157d97b9a47275282f7bb82f1e8bc`); later commits up to the release tag change documentation only. The release workflow rebuilds the published ZIP, so the published file is checked against the candidate after publication.
 
 #### Compatibility
 
-- The manifest now declares Foundry **14.371** as minimum and verified, and dnd5e **exactly 6.1.2** (minimum, verified and maximum). lib-wrapper stays **1.13.5.1**. Foundry builds before 14.371 and dnd5e **6.1.1** are no longer accepted: update Foundry to 14.371 and dnd5e to 6.1.2 before updating SW5E. The published 2.0.2–2.0.4 prereleases declare Foundry minimum 14.367, verified 14.370, and dnd5e exactly 6.1.1. This declaration has not yet passed release verification.
+- The manifest now declares Foundry **14.371** as minimum and verified, and dnd5e **exactly 6.1.2** (minimum, verified and maximum). lib-wrapper stays **1.13.5.1**. Foundry builds before 14.371 and dnd5e **6.1.1** are no longer accepted: update Foundry to 14.371 and dnd5e to 6.1.2 before updating SW5E. The published 2.0.2–2.0.4 prereleases declare Foundry minimum 14.367, verified 14.370, and dnd5e exactly 6.1.1. The release candidate passed runtime verification on this combination within the scope given under *Validation*.
+- **Foundry 13 is not supported by 2.x.** Published SW5E **1.4.4** remains the release for Foundry 13 and dnd5e 5.2.5. Once 2.0.5 is published as the latest release, the module's manifest URL points to it. Don't update SW5E on Foundry 13; update Foundry first, as described under *Upgrading from 1.4.4*.
+
+#### Upgrading from 1.4.4
+
+The full steps are in the README under *Upgrade from published SW5E 1.4.4 to 2.0.5*. In short:
+
+- Back up every world before upgrading, and keep the backup outside Foundry's user data folder. When Foundry 14 shows *World Data Migration*, leave *Create a backup* ticked.
+- On Foundry 14.371, update dnd5e to 6.1.2, lib-wrapper to 1.13.5.1 and SW5E to 2.0.5 **before** launching the world.
+- After the first launch, open **Manage Modules** as GM and check that SW5E and lib-wrapper are enabled. A world that enabled SW5E under the former module ID `sw5e` (SW5E 1.0.0–1.2.7) opens with SW5E disabled: enable SW5E and reload before changing anything.
+- **Stop** if SW5E or another module you expect is disabled and can't be enabled, if data appears to be missing, or if a migration reports errors or doesn't complete. Don't edit or save anything in that world; restore your backup.
 
 #### Fixed
 
-- World migration no longer deletes owned items. When an actor needed a full-source migration, its embedded ActiveEffects were rebuilt from partial updates that carried only `_id` and `img`. The items holding them became invalid, and the write deleted them. The affected items were mostly backgrounds, species and feats whose effects used legacy `modules/sw5e/` icons. Embedded updates are now merged into existing items and effects by `_id`. A fully migrated owned item replaces its old source.
-- Migration refuses a write that would lose embedded documents. This covers Actor, Item, unlinked-token ActorDelta and Scene writes, in the world and in world compendia. Before each write, the migration applies the change to an isolated copy with Foundry's own data model, never to the live document. It then checks that every embedded Item and ActiveEffect is still present: those the migration read, those in the live collection, invalid ones, and those the change supplies. A full-source change is built with invalid children rejected rather than dropped. A token delta must keep its tombstones and every inherited item and effect, and may not add a tombstone. If the check cannot be performed, the write is refused. A refused write leaves the document unchanged and records a document failure. The run ends `completed-with-errors` and does not stamp, so the migration runs again on the next GM load.
+These fixes remove the specific causes described in each entry, as tested under *Validation*. They don't rule out other causes of repeated migrations or of lost embedded documents.
 
-- A released package no longer repeats the world migration on every GM load because of normal starship play. A B-Wing damaged in play, or an Auto-Thrusters effect a GM has disabled, is no longer treated as a failed repair. A starship whose data doesn't match the known defect, such as a customised Auto-Thrusters formula or a duplicate Auto-Thrusters item, is left unchanged and listed for review; it no longer stops the migration version from being saved. A starship repair the migration writes but can't confirm afterwards still keeps the version back, so the migration runs again.
+- World migration no longer deletes owned items through the cause described here. When an actor needed a full-source migration, its embedded ActiveEffects were rebuilt from partial updates that carried only `_id` and `img`. The items holding them became invalid, and the write deleted them. The affected items were mostly backgrounds, species and feats whose effects used legacy `modules/sw5e/` icons. Embedded updates are now merged into existing items and effects by `_id`. A fully migrated owned item replaces its old source.
+- Migration refuses a write that would lose embedded documents, on the guarded write paths. These are Actor, Item, unlinked-token ActorDelta and Scene writes, in the world and in world compendia. Writes outside them are listed under *Validation* and are not covered. Neither are documents dnd5e or Foundry drop while SW5E is disabled. Before each write, the migration applies the change to an isolated copy with Foundry's own data model, never to the live document. It then checks that every embedded Item and ActiveEffect is still present: those the migration read, those in the live collection, invalid ones, and those the change supplies. A full-source change is built with invalid children rejected rather than dropped. A token delta must keep its tombstones and every inherited item and effect, and may not add a tombstone. If the check cannot be performed, the write is refused. A refused write leaves the document unchanged and records a document failure. The run ends `completed-with-errors` and does not stamp, so the migration runs again on the next GM load.
+
+- A released package no longer repeats the world migration on every GM load because of normal starship play. Other causes, such as a document that keeps failing or a world compendium that stalls, still keep the migration version back by design. A B-Wing damaged in play, or an Auto-Thrusters effect a GM has disabled, is no longer treated as a failed repair. A starship whose data doesn't match the known defect, such as a customised Auto-Thrusters formula or a duplicate Auto-Thrusters item, is left unchanged and listed for review; it no longer stops the migration version from being saved. A starship repair the migration writes but can't confirm afterwards still keeps the version back, so the migration runs again.
 - The Auto-Thrusters repair replaces only the outdated bonus and keeps any other changes on the effect. It no longer replaces the whole list of changes.
 - World migration no longer rewrites every actor and item in full on each run. A document is no longer marked as changed because its recorded dnd5e version is newer than the version the migration targets, because of tool index fields that dnd5e discards, because a token has no actor, or because only the order of its fields differs.
 - Power normalization, in migration and when a power is created or dropped onto an actor, now only sets the casting method to Powercasting. Innate powers move to Powercasting. It no longer changes the `prepared` value or recreates the old `preparation` field. In dnd5e 6.1.2 the `prepared` value does not affect SW5e powers. Uses, resource costs and other fields are kept.
@@ -27,7 +39,63 @@ Not tagged. Not published.
 
 A world that lost items in an earlier migration does not get them back from this fix. Restore the backup you made before upgrading, install this fix, and migrate again. Without a backup, the deleted items have to be added again by hand.
 
+#### Known limitations
+
+- **Languages and tool proficiencies can be lost in migration.** Migration removes language, tool-proficiency, species and background changes from effects on items that carry advancements (classes, subclasses, species, backgrounds and feats), assuming the advancement already granted them. It doesn't check that the advancement was applied. In a tested beta world, two characters lost a language that only their background's effect granted. Effects inherited from other such items are open to the same removal; no other loss was found in the tested worlds. SW5E 1.2.9 to 2.0.4 removed these changes in the same way, so worlds migrated by those releases may have lost such grants already. After upgrading, check each character's languages and tool proficiencies, and add any that are missing on the sheet or by applying the item's advancement again. A correction is planned separately.
+- **A Medpac's quantity does not decrease when it is used.** Reduce the quantity by hand after each use.
+- **Opening a world while SW5E is disabled.** Without SW5E, Foundry can't load SW5E classes, species, backgrounds and maneuvers, and logs "Failed to initialize Item" for them. In the tested world they were all present again once SW5E was enabled, including after dnd5e's own migration had run with SW5E disabled. Whether editing or saving characters while SW5E is disabled can lose data is not established. Enable SW5E before changing anything, and keep your backup until the upgraded world has been checked.
+- **dnd5e's migration completes even when single documents fail.** dnd5e records its migration as done after logging a failure for one document, and SW5E then migrates the world. In the tested worlds dnd5e reported no failures. If the browser console lists dnd5e migration errors, stop and keep your backup.
+- **Imported legacy actors.** An actor brought in with Import Data from an export made before its world migrated, or from another package's compendium, can still carry an old SW5E background effect. That stops the actor's data from preparing: AC, hit points, skills and powercasting show wrong values, and the console reports "Cannot set property background". The in-place upgrade removes these effects (tested); such imports are not covered.
+- **B-Wing review notice.** The A/SF-01 B-Wing from the shipyard compendium, imported into a world that has not migrated yet, is listed as needing review even when undamaged. Nothing is changed; for an undamaged, freshly imported B-Wing the notice can be ignored.
+- A new world that contains only Foundry 14's default scene runs one migration pass that changes nothing.
+- Starship-size advancements, roll-table and journal links to legacy compendiums, and other items in the [migration coverage-gap register](docs/platform/migration-coverage-gaps.md) are unchanged in this release.
+- **Beta reports.** The fixes above address two classes of beta report: world migration repeating on every GM load, and owned items deleted during migration. The individual reports have not been reproduced, and their worlds are not confirmed as fixed. These are also still reported and not reproduced:
+  - classes lost from existing sheets after the Foundry 14 update;
+  - species or class that can't be replaced on existing sheets;
+  - pilot proficiency applied only to ship saves;
+  - some existing characters that can't be deployed as crew;
+  - one starship sheet that won't open;
+  - starship weapon overheat;
+  - a Force Shield scale value of 0 at level-up.
+
+  Importing folders from the Monsters compendium may warn "Invalid Document type 'Actor' provided for this Folder": the folder records in that pack have the wrong type.
+
 #### Validation
+
+**Release candidate (2026-12-21).** The 2.0.5 candidate was installed on Foundry **14.371** with dnd5e **6.1.2** and lib-wrapper **1.13.5.1**, and tested on three disposable worlds, each loaded at least twice. Each world was compared on disk before and after its upgrade.
+
+- **Upgrade from published SW5E 1.4.4: PASS.** A representative world was built under SW5E 1.4.4 on Foundry 13.351 with dnd5e 5.2.5, using compendium content. It had three characters (force and tech casters, a fighter with a maneuver), an NPC, a starship with deployed crew, and a scene with linked and unlinked tokens.
+  - SW5E stayed enabled through Foundry 14's first launch. dnd5e migrated from 5.2.5 to 6.1.2, then SW5E migrated: 7 documents updated, no failures, no console errors or warnings, and migration version 2.0.5 saved.
+  - Nothing was lost: 5 actors, 129 owned items, 22 effects, 4 tokens and their unlinked-token data. Advancements, activities, maneuvers, power points, hull and shields, and crew deployment were unchanged.
+  - The second load ran no migration and wrote nothing. SW5E Migration Tools reported version 2.0.5.
+  - After the upgrade, these all worked and lasted through a reload: every sheet including the starship's Hull and Shields, casting a power (points deducted once), combat with initiative, an attack and damage to an unlinked token, a compendium NPC and its attack, a blaster shot and reload, Active Effects added, disabled and removed, and a Player session.
+- **World last migrated by SW5E 1.2.4 under the former module ID: PASS, with an exception.** This was a copy of a beta world: 68 actors, 1,007 owned items and 4 world compendiums, last saved on Foundry 13.
+  - SW5E was disabled at the first launch because the world enabled it as `sw5e`.
+  - After SW5E was enabled, it migrated from the legacy-namespace version 1.2.4: 141 documents updated, no failures, version 2.0.5 saved.
+  - The second load ran no migration and wrote nothing.
+  - **Documents were preserved:** every actor, owned item, effect and advancement was kept, compared on disk by ID. Characters no longer reported background preparation errors.
+  - **Semantic data was not fully preserved. This is an exception, not a pass:** migration removed changes from 13 kept effects. As a result, two characters lost a language that only a background effect granted (see *Known limitations*).
+  - Powercasting was **not tested** in this world: its classes carry no force or tech progression.
+- **New world: PASS.** SW5E 2.0.5 was enabled in a new Foundry 14 world. These all worked:
+  - creating a character from compendium species, background and class through advancement;
+  - casting a power;
+  - importing a shipyard starship and deploying crew;
+  - SW5E Migration Tools;
+  - Sonic damage labels;
+  - combat, NPCs, blasters and Active Effects;
+  - a Player session.
+
+  **Medpac: FAIL** for consumption. Its quantity did not decrease on use (see *Known limitations*). Automatic Medpac consumption is not verified.
+- **Not run:**
+  - worlds from Foundry 11 or 12, or from SW5E releases other than 1.4.4 and the 1.2.4-stamped world above;
+  - a direct upgrade from 1.4.3, or upgrades that skip a Foundry generation;
+  - more than one player at a time, and other role combinations;
+  - other modules;
+  - the rest of the functional test matrix.
+
+  Converting a world from the standalone SW5E game system is not supported. In one test session, the browser console showed one unexplained "Failed to load resource: 404" per page load, with no visible effect; it was not investigated.
+
+**Earlier validation (before the release revision).** The results below were recorded from checkouts and with a locally built package versioned 2.0.5, not with the release candidate. The final runs, on revision `14800a36a`, carry forward by source comparison: their runtime files differ from the release candidate only in `scripts/module-support.mjs` (the legacy migration-version lookup) and in the manifest's compatibility values. Runs on earlier working trees are superseded where those final runs repeat them.
 
 Verified from a checkout on Foundry **14.371** and dnd5e **6.1.2** with a disposable copy of a beta world. Every embedded item and effect was kept by ID on disk: 1,007 items, 90 item effects and 16 actor effects across 68 actors. Three loads completed with no failures, and loads 2 and 3 were identical. A test-only fault was refused with the documents preserved, and the next load migrated them. After the guard was extended, a fresh copy migrated with the same results: two loads with no failures and no refused writes. All 423 token-delta records were kept, including 34 delta effects and 2 tombstones, and classes, species and character levels were correct. Against live documents, the guard accepted safe Actor, token-delta and Scene changes. It refused new tombstones, lost item effects, lost inherited documents and documents Foundry drops during the update, and it left the live documents unchanged. Stamp persistence was not tested: it needs a versioned package. Writes made outside the guarded path are not covered: the legacy world-payload importer's full-source upserts, the legacy Item pack envelope repair, Auto-Thrusters and B-Wing remediation, and Foundry's own `pack.migrate()`.
 
